@@ -15,6 +15,7 @@ async function BillsContent() {
     status: BillRow["status"];
     is_sale: boolean;
     revised: boolean;
+    converted: boolean;
     bill_date: string;
     total: number;
     paid: number;
@@ -26,7 +27,9 @@ async function BillsContent() {
     made_by: string;
   }>(sql`
     select
-      b.id, b.number, b.status, b.is_sale, (b.data ? 'revisedBy') as revised, b.bill_date::text as bill_date,
+      b.id, b.number, b.status, b.is_sale, (b.data ? 'revisedBy') as revised,
+      exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.is_sale and ch.status = 'final') as converted,
+      b.bill_date::text as bill_date,
       b.total::float8 as total,
       coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid,
       f.title, c.name as client, co.name as company, co.initials, co.color,
@@ -46,6 +49,7 @@ async function BillsContent() {
     status: r.status,
     isSale: r.is_sale,
     revised: r.revised,
+    converted: r.converted,
     billDate: r.bill_date,
     total: r.total,
     paid: r.paid,

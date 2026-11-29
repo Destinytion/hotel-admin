@@ -27,8 +27,11 @@ export function BillActions({
   formatId,
   isSale,
   canRevise,
+  convert,
 }: {
   billId: string;
+  /** A proforma becomes a GST invoice and a quotation a Non-GST invoice, in one click. */
+  convert: { formatId: string; label: string } | null;
   /** A bill (a sale) is cancelled; a quotation or proforma is declined or revised. */
   isSale: boolean;
   /** An issued quotation or proforma: a new version can replace it. */
@@ -174,6 +177,12 @@ export function BillActions({
       {canRevise ? (
         <Button onClick={revise} disabled={pending}>
           Revise
+        </Button>
+      ) : null}
+      {/* The next step on this document's track; it opens as a draft, so prices can still change before issuing. */}
+      {convert ? (
+        <Button variant="primary" onClick={() => copy(convert.formatId)} disabled={pending}>
+          {pending ? "Opening" : convert.label}
         </Button>
       ) : null}
       {canPay ? (

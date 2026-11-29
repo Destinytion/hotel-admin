@@ -103,12 +103,24 @@ const FORMAT_FIELDS: Record<Layout, FormatField[]> = {
 /** Whether a format has this field. */
 export const hasField = (layout: Layout, field: FormatField) => FORMAT_FIELDS[layout].includes(field);
 
-/** Whether the company's GSTIN prints: always, except on a Non-GST bill where it is ticked to show. */
-export const showsCompanyGstin = (doc: { layout: Layout; showGstin?: boolean }) => doc.layout !== "non-gst" || Boolean(doc.showGstin);
+/*
+  The user runs two tracks: GST clients get a Proforma then a GST bill, both
+  showing the GSTINs; other clients get a Quotation then a Non-GST bill, where
+  the GSTIN is left off unless ticked to show.
+*/
+/** Formats that leave the GSTIN off unless "Show GSTIN" is ticked. */
+export const gstinOptional = (layout: Layout) => layout === "non-gst" || layout === "quotation";
 
-/** Whether the client's GSTIN prints: where the format asks for it, or on a Non-GST bill ticked to show it. */
+/** Whether the company's GSTIN prints: always on the GST track, only when ticked on the other. */
+export const showsCompanyGstin = (doc: { layout: Layout; showGstin?: boolean }) => !gstinOptional(doc.layout) || Boolean(doc.showGstin);
+
+/** Whether the client's GSTIN prints: where the format asks for it, or when ticked to show on the other track. */
 export const showsClientGstin = (doc: { layout: Layout; showGstin?: boolean }) =>
-  hasField(doc.layout, "clientGstin") || (doc.layout === "non-gst" && Boolean(doc.showGstin));
+  hasField(doc.layout, "clientGstin") || (gstinOptional(doc.layout) && Boolean(doc.showGstin));
+
+/** The bill each document becomes on its track: a proforma a GST bill, a quotation a Non-GST bill. */
+export const convertsTo = (layout: Layout): Layout | null =>
+  layout === "proforma" ? "gst" : layout === "quotation" ? "non-gst" : null;
 
 /** The booking a bill is for, as typed on the Bill Generator. Every field may be empty. */
 export type BookingDetails = {

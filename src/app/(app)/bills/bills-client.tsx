@@ -13,6 +13,8 @@ export type BillRow = {
   isSale: boolean;
   /** A quotation or proforma replaced by a revised one. */
   revised: boolean;
+  /** A quotation or proforma an invoice has been made from. */
+  converted: boolean;
   billDate: string;
   total: number;
   paid: number;

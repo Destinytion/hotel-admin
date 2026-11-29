@@ -10,6 +10,7 @@ import { isUuid } from "@/lib/result";
 import { ListSkeleton, PageHeader, StatusBadge } from "@/components/ui";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { loadBillDoc, pictureUrls } from "@/server/bill-doc";
+import { asLayout, convertsTo } from "@/lib/bill-document";
 import { BillActions } from "./bill-actions";
 import { BillPayments } from "./bill-payments";
 
@@ -88,11 +89,20 @@ async function BillContent({ params }: { params: Params }) {
       .limit(1),
     // The company's formats, for "Make ... from this".
     db
-      .select({ id: schema.formats.id, name: schema.formats.name })
+      .select({ id: schema.formats.id, name: schema.formats.name, layout: schema.formats.layout })
       .from(schema.formats)
       .where(and(eq(schema.formats.companyId, bill.companyId), eq(schema.formats.active, true)))
       .orderBy(asc(schema.formats.createdAt), asc(schema.formats.name)),
   ]);
+  // Invoices already made from this quotation or proforma. Shown only here, never printed.
+  const madeFromThis = await db
+    .select({ id: schema.bills.id, number: schema.bills.number, status: schema.bills.status, isSale: schema.bills.isSale })
+    .from(schema.bills)
+    .where(and(eq(schema.bills.sourceBillId, bill.id), sql`${schema.bills.status} <> 'cancelled'`));
+  const convertedTo = madeFromThis.find((b) => b.isSale && b.status === "final") ?? null;
+  const formatLayout = asLayout(formats.find((f) => f.id === bill.formatId)?.layout);
+  const target = convertsTo(formatLayout);
+  const convertFormat = target ? formats.find((f) => f.layout === target) ?? null : null;
 
   // A finalised bill shows the details frozen when it was finalised.
   const snapshot = bill.snapshot as Snapshot;
@@ -104,7 +114,14 @@ async function BillContent({ params }: { params: Params }) {
   const outstanding = round2(total - paid);
   // The newer version that replaced this quotation or proforma, if any. Shown only here, never printed.
   const revisedBy = (bill.data as { revisedBy?: string } | null)?.revisedBy ?? null;
-  const state = billState({ status: bill.status, isSale: bill.isSale, total, paid, revised: Boolean(revisedBy) });
+  const state = billState({
+    status: bill.status,
+    isSale: bill.isSale,
+    total,
+    paid,
+    revised: Boolean(revisedBy),
+    converted: Boolean(convertedTo),
+  });
 
   // For WhatsApp: the number on the bill, or the client's main number today.
   const phone = snapshot.client.phone || contact[0]?.phone || "";
@@ -141,10 +158,15 @@ async function BillContent({ params }: { params: Params }) {
               billId={bill.id}
               canPay={bill.status === "final" && bill.isSale && outstanding > 0}
               canCancel={bill.status === "final"}
-              formats={formats}
+              formats={convertFormat ? [convertFormat, ...formats.filter((f) => f.id !== convertFormat.id)] : formats}
               formatId={bill.formatId}
               isSale={bill.isSale}
-              canRevise={!bill.isSale && bill.status === "final"}
+              canRevise={!bill.isSale && bill.status === "final" && !convertedTo}
+              convert={
+                !bill.isSale && bill.status === "final" && !convertedTo && convertFormat
+                  ? { formatId: convertFormat.id, label: convertFormat.layout === "gst" ? "Convert to GST Invoice" : "Convert to Non-GST Invoice" }
+                  : null
+              }
               outstanding={outstanding}
               today={todayISO()}
               phone={phone}
@@ -172,6 +194,16 @@ async function BillContent({ params }: { params: Params }) {
               <>
                 <dt className="text-fg-2">Replaced by</dt>
                 <dd className="text-right text-fg">{revisedBy}</dd>
+              </>
+            ) : null}
+            {convertedTo ? (
+              <>
+                <dt className="text-fg-2">Converted to</dt>
+                <dd className="text-right">
+                  <Link href={`/bills/${convertedTo.id}`} className="text-accent hover:underline">
+                    {convertedTo.number}
+                  </Link>
+                </dd>
               </>
             ) : null}
             <dt className="text-fg-2">Total</dt>
@@ -241,7 +273,8 @@ async function BillContent({ params }: { params: Params }) {
           ) : (
             <p className="mt-6 text-ui text-fg-2">
               This format does not count as a sale, so it takes no rooms from inventory and has no payments. When the
-              client confirms, use More, then Make … from this: everything is filled in for you.
+              client confirms, use {convertFormat ? `"Convert to ${convertFormat.layout === "gst" ? "GST" : "Non-GST"} Invoice"` : "More, then Make … from this"}:
+              everything is filled in for you, and prices can still be changed before you issue it.
             </p>
           )}
 

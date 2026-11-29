@@ -23,6 +23,7 @@ import {
   billTotals,
   defaultSchedule,
   emptyDetails,
+  gstinOptional,
   hasField,
   stayDays,
   type BookingDetails,
@@ -723,7 +724,7 @@ function GeneratorForm({
                 <Field label="Address" htmlFor="bt-address" className="sm:col-span-2">
                   <Textarea id="bt-address" rows={2} value={billTo.address} onChange={(e) => setBillToField({ address: e.target.value })} />
                 </Field>
-                {layout === "non-gst" ? (
+                {gstinOptional(layout) ? (
                   <label className="flex items-center gap-2 text-body text-fg sm:col-span-2">
                     <input
                       type="checkbox"
@@ -735,10 +736,10 @@ function GeneratorForm({
                       }}
                       className="size-4 accent-ink"
                     />
-                    Show GSTIN on this bill, yours and the client&rsquo;s
+                    Show GSTIN on this {quote ? "quotation" : "bill"}, yours and the client&rsquo;s
                   </label>
                 ) : null}
-                {has("clientGstin") || (layout === "non-gst" && showGstin) ? (
+                {has("clientGstin") || (gstinOptional(layout) && showGstin) ? (
                   <Field label="GSTIN" htmlFor="bt-gstin">
                     <Input id="bt-gstin" value={billTo.registration} placeholder="If they have one" onChange={(e) => setBillToField({ registration: e.target.value })} />
                   </Field>
