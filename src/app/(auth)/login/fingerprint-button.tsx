@@ -24,8 +24,8 @@ export function FingerprintButton() {
       const cancelled = /cancel|abort|not allowed/i.test(result.error.message ?? "");
       setError(
         cancelled
-          ? "Fingerprint sign-in was closed. Try again, or use your password."
-          : "No fingerprint login is set up on this device yet. Sign in with your password once, then add it in Settings.",
+          ? "Face ID or fingerprint sign-in was closed. Try again, or use your password."
+          : "Face ID or fingerprint login is not set up on this device yet. Sign in with your password once, then add it in Settings.",
       );
       return;
     }
@@ -37,7 +37,7 @@ export function FingerprintButton() {
     <div className="flex flex-col gap-2">
       <Button className="w-full" onClick={go} disabled={pending}>
         <Fingerprint size={18} />
-        {pending ? "Waiting for fingerprint" : "Sign in with fingerprint"}
+        {pending ? "Waiting for Face ID or fingerprint" : "Sign in with Face ID or fingerprint"}
       </Button>
       <ErrorText>{error}</ErrorText>
     </div>

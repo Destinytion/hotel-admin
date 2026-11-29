@@ -24,7 +24,7 @@ function deviceName() {
 /*
   Fingerprint or face login for the person signed in. "Add this device" asks
   the phone or laptop for its fingerprint, face or PIN once; after that the
-  login page's "Sign in with fingerprint" works on it with no password.
+  login page's "Sign in with Face ID or fingerprint" works on it with no password.
   Free: the device's own lock does the checking, no SMS involved.
 */
 export function PasskeysClient() {
@@ -58,10 +58,10 @@ export function PasskeysClient() {
     if (result?.error) {
       // Closing the fingerprint prompt is not a failure worth shouting about.
       const cancelled = /cancel|abort|not allowed/i.test(result.error.message ?? "");
-      setError(cancelled ? "Not added: the fingerprint prompt was closed." : "This device could not be added. Try again, or use another browser.");
+      setError(cancelled ? "Not added: the Face ID or fingerprint prompt was closed." : "This device could not be added. Try again, or use another browser.");
       return;
     }
-    setNotice("Added. Next time, tap Sign in with fingerprint on the login page.");
+    setNotice("Added. Next time, tap Sign in with Face ID or fingerprint on the login page.");
     void load();
   }
 
@@ -78,7 +78,7 @@ export function PasskeysClient() {
     <section className="border-t border-line px-4 py-5 md:px-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-body font-semibold text-fg">Fingerprint or face login</h2>
+          <h2 className="text-body font-semibold text-fg">Face ID or fingerprint login</h2>
           <p className="text-ui text-fg-2">
             Sign in with your phone&rsquo;s fingerprint, face or PIN instead of a password. Add each phone or laptop you use, once.
           </p>
@@ -86,7 +86,7 @@ export function PasskeysClient() {
         {supported ? (
           <Button variant="primary" onClick={add} disabled={pending}>
             <Fingerprint size={16} />
-            {pending ? "Waiting for fingerprint" : "Add this device"}
+            {pending ? "Waiting for Face ID or fingerprint" : "Add this device"}
           </Button>
         ) : null}
       </div>
