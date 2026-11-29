@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
+import { passkey } from "@better-auth/passkey";
 import { db, schema } from "@/db";
 
 export const MIN_PASSWORD_LENGTH = 10;
@@ -43,6 +44,18 @@ const zoho = zohoEnabled()
     ]
   : [];
 
+/*
+  Fingerprint or face login (passkeys). A key belongs to the address it was
+  made on, so it follows BETTER_AUTH_URL: app.destinytionhospitality.in when
+  hosted, localhost on a laptop. Free: no SMS, the phone's own lock does it.
+*/
+const appUrl = new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000");
+const fingerprint = passkey({
+  rpID: appUrl.hostname,
+  rpName: "Hotel Admin",
+  origin: appUrl.origin,
+});
+
 export const auth = betterAuth({
   baseURL: process.env.BETTER_AUTH_URL,
   secret: process.env.BETTER_AUTH_SECRET,
@@ -53,6 +66,7 @@ export const auth = betterAuth({
       session: schema.sessions,
       account: schema.accounts,
       verification: schema.verifications,
+      passkey: schema.passkeys,
     },
   }),
   emailAndPassword: {
@@ -78,8 +92,9 @@ export const auth = betterAuth({
     customRules: {
       "/sign-in/email": { window: 60, max: 10 },
       "/sign-in/social": { window: 60, max: 10 },
+      "/passkey/verify-authentication": { window: 60, max: 10 },
     },
   },
   // nextCookies must stay last: it lets server actions set the session cookie.
-  plugins: [...zoho, nextCookies()],
+  plugins: [...zoho, fingerprint, nextCookies()],
 });

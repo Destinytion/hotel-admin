@@ -7,6 +7,7 @@ import { pictureUrls } from "@/server/bill-doc";
 import { ListSkeleton, PageHeader } from "@/components/ui";
 import { CompaniesClient } from "./companies-client";
 import { PeopleClient } from "./people-client";
+import { PasskeysClient } from "./passkeys-client";
 import { ServicesClient } from "./services-client";
 
 export const metadata = { title: "Settings | Hotel Admin" };
@@ -59,6 +60,8 @@ async function SettingsContent() {
       />
 
       <PeopleClient people={users} meId={me.id} zoho={zohoEnabled()} />
+
+      <PasskeysClient />
     </>
   );
 }

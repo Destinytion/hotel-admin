@@ -15,9 +15,10 @@
     "db:seed": "node scripts/seed-company.mjs"
   },
   "dependencies": {
+    "@better-auth/passkey": "^1.7.29",
     "@phosphor-icons/react": "^2.1.10",
     "@react-pdf/renderer": "^4.9.0",
-    "better-auth": "^1.7.27",
+    "better-auth": "^1.7.29",
     "docx": "^9.5.1",
     "drizzle-orm": "^0.45.4",
     "fflate": "^0.8.3",

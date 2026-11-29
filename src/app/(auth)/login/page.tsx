@@ -5,6 +5,7 @@ import { countUsers, getSession } from "@/lib/session";
 import { ErrorText } from "@/components/ui";
 import { LoginForm } from "./login-form";
 import { ZohoButton } from "./zoho-button";
+import { FingerprintButton } from "./fingerprint-button";
 
 export const metadata = { title: "Sign in | Hotel Admin" };
 
@@ -56,6 +57,10 @@ async function LoginContent({ searchParams }: { searchParams: SearchParams }) {
       ) : null}
       {/* Always shown. Until Zoho is set up it explains what is missing when pressed. */}
       <ZohoButton ready={zoho} />
+      {/* For anyone who added this phone or laptop in Settings: no password needed. */}
+      <div className="mt-2">
+        <FingerprintButton />
+      </div>
       <p className="my-4 flex items-center gap-3 text-ui text-fg-3">
         <span className="h-px flex-1 bg-line" />
         or use a password

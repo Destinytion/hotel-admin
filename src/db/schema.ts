@@ -95,6 +95,32 @@ export const verifications = pgTable(
   (t) => [index("verifications_identifier_idx").on(t.identifier)],
 );
 
+/*
+  Fingerprint or face login (passkeys): the public half of a key kept by the
+  person's phone or laptop, unlocked by its own fingerprint, face or PIN.
+  Nothing secret is stored here.
+*/
+export const passkeys = pgTable(
+  "passkeys",
+  {
+    id: text("id").primaryKey(),
+    // The device it was added on, as shown in Settings.
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    credentialID: text("credential_id").notNull(),
+    counter: integer("counter").notNull(),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull(),
+    transports: text("transports"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+    aaguid: text("aaguid"),
+  },
+  (t) => [index("passkeys_user_idx").on(t.userId), index("passkeys_credential_idx").on(t.credentialID)],
+);
+
 // ---------------------------------------------------------------------------
 // Companies: the names a bill can be issued from.
 // ---------------------------------------------------------------------------
