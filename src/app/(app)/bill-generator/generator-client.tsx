@@ -762,10 +762,20 @@ function GeneratorForm({
                 Booking
               </h2>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Booking Reference" htmlFor="d-ref">
-                  <Input id="d-ref" value={details.bookingRef} placeholder={layout === "non-gst" ? "Team or person" : "Booking reference"} onChange={(e) => setDetail({ bookingRef: e.target.value })} />
-                </Field>
-                <CityPicker value={details.placeOfSupply} onChange={(placeOfSupply) => setDetail({ placeOfSupply })} />
+                {has("eventName") ? (
+                  <Field label="Event name" htmlFor="d-event" className="sm:col-span-2">
+                    <Input id="d-event" value={details.eventName} placeholder="What the enquiry is for" onChange={(e) => setDetail({ eventName: e.target.value })} />
+                  </Field>
+                ) : null}
+                {/* Only on the formats that print them (GST and Non-GST bills), so nothing is typed that never appears. */}
+                {has("bookingRef") ? (
+                  <Field label={layout === "non-gst" ? "Team name" : "Booking reference"} htmlFor="d-ref">
+                    <Input id="d-ref" value={details.bookingRef} placeholder={layout === "non-gst" ? "Team or person" : "Booking reference"} onChange={(e) => setDetail({ bookingRef: e.target.value })} />
+                  </Field>
+                ) : null}
+                {has("placeOfSupply") ? (
+                  <CityPicker value={details.placeOfSupply} onChange={(placeOfSupply) => setDetail({ placeOfSupply })} />
+                ) : null}
                 <Field label="Check-in Date" htmlFor="d-in" className="min-w-0">
                   <Input id="d-in" type="date" className="min-w-0" value={details.checkIn} onChange={(e) => setDetail({ checkIn: e.target.value })} />
                 </Field>
@@ -775,20 +785,10 @@ function GeneratorForm({
                 <Field label="Hotel Name" htmlFor="d-hotel">
                   <Input id="d-hotel" value={details.hotelName} onChange={(e) => setDetail({ hotelName: e.target.value })} />
                 </Field>
-                <Field label="Room & Occupancy" htmlFor="d-occ">
-                  <Input id="d-occ" value={details.occupancy} placeholder="Deluxe, triple sharing" onChange={(e) => setDetail({ occupancy: e.target.value })} />
-                </Field>
-                <Field label="Food Facility" htmlFor="d-meal">
-                  <Input id="d-meal" value={details.mealPlan} placeholder="Breakfast and dinner" onChange={(e) => setDetail({ mealPlan: e.target.value })} />
-                </Field>
-                <Field label="Transport Facility" htmlFor="d-transport">
-                  <Input id="d-transport" value={details.transport} placeholder="If any" onChange={(e) => setDetail({ transport: e.target.value })} />
-                </Field>
-                {has("eventName") ? (
-                  <Field label="Event name" htmlFor="d-event" className="sm:col-span-2">
-                    <Input id="d-event" value={details.eventName} placeholder="What the enquiry is for" onChange={(e) => setDetail({ eventName: e.target.value })} />
-                  </Field>
-                ) : null}
+                {/*
+                  No room, meal or transport fields here: they are typed once, as
+                  charges below, and the bill's Booking Details are filled in from those.
+                */}
                 {has("hotelAddress") ? (
                   <Field label="Hotel address" htmlFor="d-haddr">
                     <Input id="d-haddr" value={details.hotelAddress} onChange={(e) => setDetail({ hotelAddress: e.target.value })} />

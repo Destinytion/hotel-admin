@@ -56,7 +56,13 @@ export function CityPicker({ value, onChange }: { value: string; onChange: (valu
   const [active, setActive] = useState(-1);
   const trigger = useRef<HTMLButtonElement>(null);
   const words = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
-  const matches = cities.filter(({ search }) => words.every((word) => search.includes(word)));
+  const listed = cities.filter(({ search }) => words.every((word) => search.includes(word)));
+  // A place not in the list can still be used as typed.
+  const typed = query.trim();
+  const matches =
+    typed && !listed.some((c) => c.label.toLowerCase() === typed.toLowerCase())
+      ? [...listed, { label: typed, search: typed.toLowerCase(), custom: true }]
+      : listed;
 
   function close() {
     setOpen(false);
@@ -118,7 +124,9 @@ export function CityPicker({ value, onChange }: { value: string; onChange: (valu
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
+                  // Enter takes the highlighted city, else the only one left (which may be the typed place).
                   if (matches[active]) select(matches[active].label);
+                  else if (matches.length === 1) select(matches[0].label);
                   return;
                 }
                 if (!matches.length || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
@@ -131,9 +139,9 @@ export function CityPicker({ value, onChange }: { value: string; onChange: (valu
               }}
             />
             <ul id="d-city-options" role="listbox" aria-label="Indian cities" className="mt-1 max-h-52 overflow-auto">
-              {matches.map(({ label }, index) => (
+              {matches.map(({ label, ...rest }, index) => (
                 <li
-                  key={label}
+                  key={`${label}-${"custom" in rest ? "typed" : "listed"}`}
                   id={`d-city-option-${index}`}
                   role="option"
                   aria-selected={label === value}
@@ -141,11 +149,17 @@ export function CityPicker({ value, onChange }: { value: string; onChange: (valu
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => select(label)}
                 >
-                  {label}
+                  {"custom" in rest ? (
+                    <>
+                      Use &ldquo;{label}&rdquo;{listed.length ? "" : " (not in the list)"}
+                    </>
+                  ) : (
+                    label
+                  )}
                 </li>
               ))}
             </ul>
-            {!matches.length && <p role="status" className="px-2 py-1 text-ui text-fg-3">No matching cities. Try a different city or state.</p>}
+            {!matches.length && <p role="status" className="px-2 py-1 text-ui text-fg-3">Type a city, with its state, for example Indore, Madhya Pradesh.</p>}
             {value && <Button className="mt-1 w-full" onClick={() => select("")}>Clear selection</Button>}
           </div>
         )}
