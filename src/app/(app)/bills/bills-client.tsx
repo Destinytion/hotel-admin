@@ -5,6 +5,7 @@ import Link from "@/components/link";
 import { CompanyChip, EmptyState, PageHeader, StatusBadge, cx } from "@/components/ui";
 import { billState } from "@/lib/bill-state";
 import { fmtDateLong, inr } from "@/lib/format";
+import { DownloadSimple } from "@phosphor-icons/react";
 
 export type BillRow = {
   id: string;
@@ -36,9 +37,22 @@ const hrefFor = (row: BillRow) =>
 const newBillLink =
   "inline-flex h-11 items-center rounded-md bg-ink px-3 text-body font-medium text-on-ink transition-colors duration-150 hover:bg-ink-hover md:h-9";
 
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** "2026-11" → "November 2026" */
+const monthLabel = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+
 export function BillsClient({ rows }: { rows: BillRow[] }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
-  const visible = rows.filter((r) => filter === "all" || r.status === filter);
+  const [month, setMonth] = useState("");
+  // The months that have bills, newest first.
+  const months = [...new Set(rows.map((r) => r.billDate.slice(0, 7)))].sort().reverse();
+  const visible = rows.filter((r) => (filter === "all" || r.status === filter) && (!month || r.billDate.startsWith(month)));
+  // Drafts have no number yet, so they never go in a download.
+  const downloadable = visible.filter((r) => r.status !== "draft").length;
+  const downloadHref =
+    month && filter !== "draft"
+      ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : ""}`
+      : null;
 
   return (
     <>
@@ -65,7 +79,23 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
         </EmptyState>
       ) : (
         <>
-          <div className="px-4 py-3 md:px-6">
+          <div className="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6">
+            {/* Month: shows that month's bills, and lets them all be downloaded at once. */}
+            <label className="flex items-center gap-2 text-ui text-fg-2">
+              <span className="sr-only">Month</span>
+              <select
+                value={month}
+                onChange={(e) => setMonth(e.target.value)}
+                className="h-11 rounded-md border border-line bg-surface px-2.5 text-body text-fg md:h-9"
+              >
+                <option value="">All months</option>
+                {months.map((m) => (
+                  <option key={m} value={m}>
+                    {monthLabel(m)}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div role="group" aria-label="Status" className="inline-flex rounded-md border border-line p-0.5">
               {FILTERS.map((f) => (
                 <button
@@ -82,10 +112,27 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                 </button>
               ))}
             </div>
+            {downloadHref && downloadable > 0 ? (
+              <a
+                href={downloadHref}
+                download
+                data-download-month
+                className="inline-flex h-11 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken md:ml-auto md:h-9"
+              >
+                <DownloadSimple size={16} />
+                Download {downloadable} as ZIP
+              </a>
+            ) : (
+              <p className="text-ui text-fg-3 md:ml-auto">
+                {month ? (filter === "draft" ? "Drafts are not downloaded: they have no number yet." : "") : "Pick a month to download all its bills as a ZIP."}
+              </p>
+            )}
           </div>
 
           {visible.length === 0 ? (
-            <EmptyState title="Nothing with this status">Pick another status above.</EmptyState>
+            <EmptyState title={month ? `Nothing like this in ${monthLabel(month)}` : "Nothing with this status"}>
+              Pick another month or status above.
+            </EmptyState>
           ) : (
             <>
               <table className="hidden w-full border-collapse md:table">
