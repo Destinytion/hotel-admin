@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
   // The container build sets this to get a small self-contained server.
   // Left off locally so `next start` keeps working for the test suites.
   output: process.env.BUILD_STANDALONE ? "standalone" : undefined,
+  // The test runner builds into its own folder so it never disturbs `npm run dev`.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // PDFs read the Inter font files from disk. Hosts that bundle each route
   // separately (Vercel) only ship files a route imports, so these are listed.
   outputFileTracingIncludes: {

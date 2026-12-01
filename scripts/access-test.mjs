@@ -282,23 +282,30 @@ try {
   section("The refresh goes quiet on an idle tab");
   await owner.goto("/clients");
   await owner.ready("button");
-  const refreshes = () => owner.eval("performance.getEntriesByType('resource').filter((e) => e.name.includes('_rsc')).length");
-  const start = await refreshes();
+  // An open screen asks a tiny "anything saved?" question every 15 seconds (/api/changes)
+  // and reloads its data (an _rsc request) only when something was saved.
+  const count = (part) => owner.eval(`performance.getEntriesByType('resource').filter((e) => e.name.includes(${JSON.stringify(part)})).length`);
+  const checks = () => count("/api/changes");
+  const reloads = () => count("_rsc");
+  const start = await checks();
+  const reloadsAtStart = await reloads();
   await owner.eval("window.dispatchEvent(new PointerEvent('pointermove'))");
   await sleep(35000);
-  const whileActive = await refreshes();
-  record("while someone is using the tab, it refreshes on its own", whileActive > start, `${whileActive - start} requests in 35 seconds`);
-  // Two or three refreshes fit in 35 seconds. More means something is fetching in the background again.
-  record("each refresh is one request, not a burst", whileActive - start <= 4, `${whileActive - start} requests in 35 seconds`);
+  const whileActive = await checks();
+  record("while someone is using the tab, it checks for changes on its own", whileActive > start, `${whileActive - start} checks in 35 seconds`);
+  // Two or three checks fit in 35 seconds. More means something is fetching in the background again.
+  record("each check is one small request, not a burst", whileActive - start <= 4, `${whileActive - start} checks in 35 seconds`);
+  record("with nothing saved, it does not reload the whole screen", (await reloads()) - reloadsAtStart <= 1, `${(await reloads()) - reloadsAtStart} reloads`);
 
   // Move this tab's clock 11 minutes on, as if nobody had touched it for that long.
   await owner.eval("(() => { const real = Date.now.bind(Date); Date.now = () => real() + 11 * 60 * 1000; })()");
-  const atIdle = await refreshes();
+  const atIdle = await checks();
   await sleep(35000);
-  const afterIdle = await refreshes();
-  record("after 10 minutes without anyone touching it, the refreshing stops", afterIdle === atIdle, `${afterIdle - atIdle} refreshes in 35 idle seconds`);
+  const afterIdle = await checks();
+  record("after 10 minutes without anyone touching it, the checking stops", afterIdle === atIdle, `${afterIdle - atIdle} checks in 35 idle seconds`);
+  const reloadsIdle = await reloads();
   await owner.eval("window.dispatchEvent(new PointerEvent('pointerdown'))");
-  record("it catches up the moment the person comes back", await owner.waitFor(`performance.getEntriesByType('resource').filter((e) => e.name.includes('_rsc')).length > ${afterIdle}`, 10000));
+  record("it catches up the moment the person comes back", await owner.waitFor(`performance.getEntriesByType('resource').filter((e) => e.name.includes('_rsc')).length > ${reloadsIdle}`, 10000));
 
   // =====================================================================
   section("What the server sends to every visitor");

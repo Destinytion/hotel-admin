@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, ErrorText, Field, Input, Select, cx } from "@/components/ui";
-import Link from "@/components/link";
 import { Menu, menuItem } from "@/components/menu";
 import { SidePanel } from "@/components/side-panel";
 import { ShareFile, whatsappUrl } from "@/components/share";
@@ -21,15 +20,17 @@ export function BillActions({
   today,
   phone,
   message,
-  voucherHref,
   pdfName,
   formats,
   formatId,
   isSale,
   canRevise,
   convert,
+  instalments,
 }: {
   billId: string;
+  /** Quotation: instalments still to be paid, to pick from; picking one fills in its amount. */
+  instalments: { label: string; remaining: number }[];
   /** A proforma becomes a GST invoice and a quotation a Non-GST invoice, in one click. */
   convert: { formatId: string; label: string } | null;
   /** A bill (a sale) is cancelled; a quotation or proforma is declined or revised. */
@@ -48,8 +49,6 @@ export function BillActions({
   phone: string;
   /** The WhatsApp message about this bill. */
   message: string;
-  /** The hotel voucher for this bill, when it has rooms. */
-  voucherHref: string | null;
   /** File name of the bill's PDF, for sending it. */
   pdfName: string;
 }) {
@@ -60,6 +59,8 @@ export function BillActions({
   const [mode, setMode] = useState(MODES[0]);
   const [paidOn, setPaidOn] = useState(today);
   const [reference, setReference] = useState("");
+  // Which instalment this is, on a quotation; printed on the receipt.
+  const [instalment, setInstalment] = useState(instalments[0]?.label ?? "");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -67,7 +68,7 @@ export function BillActions({
     event.preventDefault();
     setPending(true);
     setError("");
-    const result = await recordPayment({ billId, amount: Number(amount), mode, paidOn, reference });
+    const result = await recordPayment({ billId, amount: Number(amount), mode, paidOn, reference, notes: instalments.length ? instalment : "" });
     setPending(false);
     if (!result.ok) return setError(result.error);
     setPaying(false);
@@ -148,11 +149,6 @@ export function BillActions({
         </button>
       </Menu>
       <Menu label="More">
-        {voucherHref ? (
-          <Link href={voucherHref} role="menuitem" className={menuItem}>
-            Voucher
-          </Link>
-        ) : null}
         {/* The next step in one click: a quotation becomes a proforma or a bill, everything filled in. */}
         {formats.map((f) => (
           <button
@@ -190,7 +186,9 @@ export function BillActions({
           variant="primary"
           onClick={() => {
             setError("");
-            setAmount(String(outstanding));
+            // On a quotation, the next instalment and its amount; otherwise what is outstanding.
+            setInstalment(instalments[0]?.label ?? "");
+            setAmount(String(instalments[0]?.remaining ?? outstanding));
             setPaying(true);
           }}
         >
@@ -213,6 +211,26 @@ export function BillActions({
           }
         >
           <form id="payment-form" onSubmit={pay} className="flex flex-col gap-4 p-4 md:p-5">
+            {instalments.length ? (
+              <Field label="Which instalment" htmlFor="pay-instalment">
+                <Select
+                  id="pay-instalment"
+                  value={instalment}
+                  onChange={(e) => {
+                    setInstalment(e.target.value);
+                    const picked = instalments.find((i) => i.label === e.target.value);
+                    if (picked) setAmount(String(picked.remaining));
+                  }}
+                >
+                  {instalments.map((i) => (
+                    <option key={i.label} value={i.label}>
+                      {i.label}, {inr(i.remaining)}
+                    </option>
+                  ))}
+                  <option value="Payment">Other amount</option>
+                </Select>
+              </Field>
+            ) : null}
             <Field label="Amount received" htmlFor="pay-amount">
               <Input
                 id="pay-amount"

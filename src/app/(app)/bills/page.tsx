@@ -16,6 +16,7 @@ async function BillsContent() {
     is_sale: boolean;
     revised: boolean;
     converted: boolean;
+    confirmed: boolean;
     bill_date: string;
     total: number;
     paid: number;
@@ -29,6 +30,7 @@ async function BillsContent() {
     select
       b.id, b.number, b.status, b.is_sale, (b.data ? 'revisedBy') as revised,
       exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.is_sale and ch.status = 'final') as converted,
+      exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active') as confirmed,
       b.bill_date::text as bill_date,
       b.total::float8 as total,
       coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid,
@@ -50,6 +52,7 @@ async function BillsContent() {
     isSale: r.is_sale,
     revised: r.revised,
     converted: r.converted,
+    confirmed: r.confirmed,
     billDate: r.bill_date,
     total: r.total,
     paid: r.paid,

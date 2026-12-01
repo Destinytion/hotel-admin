@@ -479,6 +479,9 @@ export const payments = pgTable(
       .references(() => clients.id, { onDelete: "restrict" }),
     // Empty for an advance not yet applied to a bill.
     billId: uuid("bill_id").references(() => bills.id, { onDelete: "set null" }),
+    // A payment taken on a quotation or proforma (kept as an advance). When an
+    // invoice made from that document is issued, it is used on the invoice.
+    forBillId: uuid("for_bill_id").references(() => bills.id, { onDelete: "set null" }),
     kind: paymentKind("kind").notNull().default("payment"),
     status: paymentStatus("status").notNull().default("active"),
     amount: money("amount").notNull(),
@@ -501,6 +504,7 @@ export const payments = pgTable(
   (t) => [
     index("payments_client_idx").on(t.clientId),
     index("payments_bill_idx").on(t.billId),
+    index("payments_for_bill_idx").on(t.forBillId),
     uniqueIndex("payments_company_receipt_idx").on(t.companyId, t.receiptNumber),
   ],
 );

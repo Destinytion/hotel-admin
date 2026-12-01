@@ -16,6 +16,8 @@ export type BillRow = {
   revised: boolean;
   /** A quotation or proforma an invoice has been made from. */
   converted: boolean;
+  /** A quotation or proforma with money received on it. */
+  confirmed: boolean;
   billDate: string;
   total: number;
   paid: number;
@@ -144,7 +146,10 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                     <th className="px-3 py-2 font-medium">Date</th>
                     <th className="px-3 py-2 font-medium">Made by</th>
                     <th className="px-3 py-2 font-medium">Status</th>
-                    <th className="px-6 py-2 text-right font-medium">Total</th>
+                    <th className="px-3 py-2 text-right font-medium">Total</th>
+                    <th className="w-14 px-6 py-2">
+                      <span className="sr-only">Download</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -165,8 +170,22 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                         <td className="px-3">
                           <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
                         </td>
-                        <td className={cx("px-6 text-right font-medium tabular-nums", r.status === "cancelled" ? "text-fg-3 line-through" : "text-fg")}>
+                        <td className={cx("px-3 text-right font-medium tabular-nums", r.status === "cancelled" ? "text-fg-3 line-through" : "text-fg")}>
                           {inr(r.total)}
+                        </td>
+                        {/* The PDF in one click, without opening the bill. Drafts have no number yet. */}
+                        <td className="px-6 text-right">
+                          {r.status === "draft" ? null : (
+                            <a
+                              href={`/api/bills/${r.id}?as=pdf`}
+                              download
+                              aria-label={`Download ${r.number ?? "bill"} as PDF`}
+                              title="Download PDF"
+                              className="inline-flex size-8 items-center justify-center rounded-md text-fg-2 transition-colors duration-150 hover:bg-line hover:text-fg"
+                            >
+                              <DownloadSimple size={16} />
+                            </a>
+                          )}
                         </td>
                       </tr>
                     );

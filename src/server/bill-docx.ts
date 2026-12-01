@@ -6,8 +6,11 @@ import {
   showsClientGstin,
   showsCompanyGstin,
   itemColumns,
+  isBookingConfirmation,
   layoutWords,
   daysShown,
+  planSummary,
+  planWords,
   rateFirst,
   scheduleShown,
   signOffLines,
@@ -35,7 +38,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   const quote = layout === "quotation";
   // Proforma and quotation put the rate before the number and days.
   const rateCol = rateFirst(layout);
-  const words = layoutWords(layout);
+  const words = layoutWords(layout, isBookingConfirmation(doc));
   const cols = itemColumns(layout);
   const blocks: (Paragraph | Table)[] = [];
   const gap = (twips = 200) => new Paragraph({ spacing: { before: 0, after: twips }, children: [] });
@@ -191,18 +194,25 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // Quotation: when each part of the total is to be paid.
   const schedule = quote ? scheduleShown(doc.schedule) : [];
+  const plan = planSummary(doc);
   if (schedule.length) {
     blocks.push(para("Payment Schedule", { bold: true, size: 10, color: accent, after: 80 }));
-    const sw = [3200, 2000, CONTENT - 5200];
+    if (plan.line) blocks.push(para(plan.line, { bold: true, after: 80 }));
+    const sw = [3000, 1900, CONTENT - 4900];
     blocks.push(
       table(sw, [
         ["Installment", "Amount (₹)", "Status"].map((h, i) =>
           cell([para(h, { bold: true, size: 8, color: accent, align: i === 1 ? "right" : "left" })], sw[i], { shade: "F1F2F4", borders: "bottom", borderColor: accent }),
         ),
-        ...schedule.map((r) => [
+        ...plan.rows.map((r) => [
           cell([para(r.label, { bold: true })], sw[0], { borders: "bottom" }),
           cell([para(r.amount > 0 ? inr(r.amount) : "-", { align: "right" })], sw[1], { borders: "bottom" }),
-          cell([para(r.due)], sw[2], { borders: "bottom" }),
+          // Black and grey; red only for an instalment that is overdue.
+          cell(
+            [para(`${r.state === "received" ? "✓ " : ""}${planWords(r)}`, { bold: r.state === "received" || r.state === "overdue", color: r.state === "overdue" ? "AD2A21" : undefined })],
+            sw[2],
+            { borders: "bottom" },
+          ),
         ]),
       ]),
       gap(160),

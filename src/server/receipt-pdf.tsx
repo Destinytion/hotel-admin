@@ -1,5 +1,5 @@
 import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { gstinLine } from "@/lib/bill-document";
+import { gstinLine, planWords, type PlanRow } from "@/lib/bill-document";
 import { fmtDateLong, inr, round2 } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import { pdfImage, registerPdfFonts, type CompanyPictures } from "./doc-assets";
@@ -23,7 +23,9 @@ export type ReceiptData = {
   teamName: string;
   /** For an advance: the bills it has paid so far, and how much of it on each. */
   uses: { number: string; amount: number }[];
-  /** The bill this money is for. Empty for an advance. */
+  /** Taken on a quotation: its payment plan as it stood after this payment. */
+  plan?: PlanRow[];
+  /** The bill (or quotation) this money is for. Empty for an advance. */
   bill: {
     title: string;
     number: string;
@@ -155,15 +157,37 @@ function Receipt({ data, pictures }: { data: ReceiptData; pictures: CompanyPictu
           ) : data.bill ? (
             <Info label="Against" value={`${data.bill.title} ${data.bill.number} dated ${fmtDateLong(data.bill.date)}`} />
           ) : null}
-          {data.notes ? <Info label={advance ? "For" : "Note"} value={data.notes} /> : null}
+          {data.notes ? <Info label={advance || data.plan?.length ? "For" : "Note"} value={data.notes} /> : null}
           {showBalance && data.bill ? (
             <>
-              <Info label="Bill total" value={inr(data.bill.total)} />
+              <Info label={data.plan?.length ? "Booking total" : "Bill total"} value={inr(data.bill.total)} />
               <Info label="Received so far, including this" value={inr(data.bill.receivedToDate)} />
               <Info label="Balance due" value={inr(Math.max(data.bill.total - data.bill.receivedToDate, 0))} strong />
             </>
           ) : null}
         </View>
+
+        {/* A payment on a quotation: the whole plan as it stands after this payment. */}
+        {data.plan?.length && !data.cancelledOn ? (
+          <View style={{ marginTop: 14 }} wrap={false}>
+            <Text style={[s.label, { color: accent, fontSize: 8.5, marginBottom: 4 }]}>Payment plan</Text>
+            <View style={[s.row, { backgroundColor: "#f1f2f4", borderTopWidth: 1, borderBottomWidth: 1, borderColor: INK, fontWeight: 600, fontSize: 8 }]}>
+              <Text style={[s.cell, { width: "32%" }]}>Installment</Text>
+              <Text style={[s.cell, s.right, { width: "20%" }]}>Amount (₹)</Text>
+              <Text style={[s.cell, { width: "48%", paddingLeft: 12 }]}>Status</Text>
+            </View>
+            {data.plan.map((r, i) => (
+              <View key={i} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]}>
+                <Text style={[s.cell, s.strong, { width: "32%" }]}>{r.label}</Text>
+                <Text style={[s.cell, s.right, { width: "20%" }]}>{r.amount > 0 ? inr(r.amount) : "-"}</Text>
+                <Text style={[s.cell, { width: "48%", paddingLeft: 12 }, r.state === "received" || r.state === "overdue" ? s.strong : {}, r.state === "overdue" ? { color: RED } : {}]}>
+                  {r.state === "received" ? "✓ " : ""}
+                  {planWords(r)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         {data.cancelledOn ? (
           <Text style={{ marginTop: 12, color: RED }}>

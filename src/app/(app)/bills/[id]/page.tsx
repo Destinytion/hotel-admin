@@ -10,7 +10,7 @@ import { isUuid } from "@/lib/result";
 import { ListSkeleton, PageHeader, StatusBadge } from "@/components/ui";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { loadBillDoc, pictureUrls } from "@/server/bill-doc";
-import { asLayout, convertsTo } from "@/lib/bill-document";
+import { asLayout, convertsTo, planSummary } from "@/lib/bill-document";
 import { BillActions } from "./bill-actions";
 import { BillPayments } from "./bill-payments";
 
@@ -44,16 +44,12 @@ async function BillContent({ params }: { params: Params }) {
     order by a.created_at
   `);
 
-  const [lines, payments, uses, advances, contact, formats] = await Promise.all([
-    db
-      .select()
-      .from(schema.billLines)
-      .where(eq(schema.billLines.billId, bill.id))
-      .orderBy(asc(schema.billLines.position)),
+  const [payments, uses, advances, contact, formats] = await Promise.all([
+    // An invoice's payments; on a quotation or proforma, the advance and instalments taken on it.
     db
       .select()
       .from(schema.payments)
-      .where(eq(schema.payments.billId, bill.id))
+      .where(bill.isSale ? eq(schema.payments.billId, bill.id) : eq(schema.payments.forBillId, bill.id))
       .orderBy(desc(schema.payments.paidOn), desc(schema.payments.createdAt)),
     // Parts of advances used on this bill.
     db
@@ -121,7 +117,15 @@ async function BillContent({ params }: { params: Params }) {
     paid,
     revised: Boolean(revisedBy),
     converted: Boolean(convertedTo),
+    // Money taken on a quotation or proforma confirms the booking.
+    confirmed: !bill.isSale && paid > 0.004,
   });
+  // On a quotation or proforma, payments stop once an invoice is made from it: they go on the invoice.
+  const canPay = bill.status === "final" && outstanding > 0.004 && (bill.isSale || !convertedTo);
+
+  // A quotation the client has paid on goes out as their booking confirmation (the PDF carries that title too).
+  const confirmedBooking = formatLayout === "quotation" && bill.status === "final" && paid > 0.004;
+  const docTitle = confirmedBooking ? "Booking Confirmation" : snapshot.format.title;
 
   // For WhatsApp: the number on the bill, or the client's main number today.
   const phone = snapshot.client.phone || contact[0]?.phone || "";
@@ -129,8 +133,10 @@ async function BillContent({ params }: { params: Params }) {
   const billMessage = [
     greeting,
     "",
-    `${snapshot.format.title} ${bill.number ?? ""} dated ${fmtDateLong(bill.billDate)} for ${inr(total)}.`.replace("  ", " "),
-    bill.isSale && bill.status === "final" && outstanding > 0 && paid > 0
+    confirmedBooking
+      ? `Your booking is confirmed. Please find the booking confirmation ${bill.number} for ${inr(total)} attached.`
+      : `${snapshot.format.title} ${bill.number ?? ""} dated ${fmtDateLong(bill.billDate)} for ${inr(total)}.`.replace("  ", " "),
+    bill.status === "final" && outstanding > 0 && paid > 0
       ? `Received so far ${inr(paid)}. Balance due ${inr(outstanding)}.`
       : "",
     bill.isSale && bill.status === "final" && outstanding > 0 && snapshot.company.bankDetails
@@ -141,11 +147,16 @@ async function BillContent({ params }: { params: Params }) {
   ]
     .filter((line, i, all) => line !== "" || (all[i - 1] ?? "") !== "")
     .join("\n");
-  const hasRooms = lines.some((l) => l.kind === "room");
 
   // The bill as printed, the same as its PDF and Word downloads.
   const loaded = await loadBillDoc(db, bill.id);
   const paper: PaperData = { ...loaded!.doc, ...(await pictureUrls(db, bill.companyId)) };
+  // The instalments still to be paid, to pick from when recording a payment on a quotation.
+  const instalments = bill.isSale
+    ? []
+    : planSummary(loaded!.doc)
+        .rows.filter((r) => r.state !== "received" && r.amount > 0)
+        .map((r) => ({ label: r.label || "Installment", remaining: round2(r.amount - r.received) }));
 
   return (
     <>
@@ -156,12 +167,14 @@ async function BillContent({ params }: { params: Params }) {
           actions={
             <BillActions
               billId={bill.id}
-              canPay={bill.status === "final" && bill.isSale && outstanding > 0}
+              canPay={canPay}
+              instalments={instalments}
               canCancel={bill.status === "final"}
               formats={convertFormat ? [convertFormat, ...formats.filter((f) => f.id !== convertFormat.id)] : formats}
               formatId={bill.formatId}
               isSale={bill.isSale}
-              canRevise={!bill.isSale && bill.status === "final" && !convertedTo}
+              // Once money is in, the booking is confirmed: price changes are made when converting to the invoice.
+              canRevise={!bill.isSale && bill.status === "final" && !convertedTo && paid <= 0.004}
               convert={
                 !bill.isSale && bill.status === "final" && !convertedTo && convertFormat
                   ? { formatId: convertFormat.id, label: convertFormat.layout === "gst" ? "Convert to GST Invoice" : "Convert to Non-GST Invoice" }
@@ -171,8 +184,7 @@ async function BillContent({ params }: { params: Params }) {
               today={todayISO()}
               phone={phone}
               message={billMessage}
-              voucherHref={bill.status === "final" && hasRooms ? `/bills/${bill.id}/voucher` : null}
-              pdfName={`${snapshot.format.title} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`}
+              pdfName={`${docTitle} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`}
             />
           }
         />
@@ -208,13 +220,13 @@ async function BillContent({ params }: { params: Params }) {
             ) : null}
             <dt className="text-fg-2">Total</dt>
             <dd className="text-right font-medium text-fg">{inr(total)}</dd>
-            {bill.isSale ? (
+            {bill.isSale || paid > 0.004 || canPay ? (
               <>
                 <dt className="text-fg-2">Received</dt>
                 <dd className="text-right text-fg">{inr(paid)}</dd>
-                <dt className="border-t border-line pt-2 font-medium text-fg">Outstanding</dt>
+                <dt className="border-t border-line pt-2 font-medium text-fg">{bill.isSale ? "Outstanding" : "Balance"}</dt>
                 <dd className="border-t border-line pt-2 text-right font-semibold text-fg">
-                  {bill.status === "cancelled" ? "Cancelled" : inr(outstanding)}
+                  {bill.status === "cancelled" ? "Cancelled" : convertedTo ? "On the invoice" : inr(outstanding)}
                 </dd>
               </>
             ) : null}
@@ -229,11 +241,11 @@ async function BillContent({ params }: { params: Params }) {
             View the bill
           </a>
 
-          {bill.isSale ? (
+          {bill.isSale || payments.length || canPay ? (
             <BillPayments
               billId={bill.id}
               share={{ phone, client: snapshot.client.name, company: snapshot.company.name }}
-              canApply={bill.status === "final"}
+              canApply={bill.isSale && bill.status === "final"}
               outstanding={outstanding}
               payments={[
                 ...payments.map((p) => ({
@@ -243,9 +255,10 @@ async function BillContent({ params }: { params: Params }) {
                   paidOn: p.paidOn,
                   amount: Number(p.amount),
                   mode: p.mode,
-                  reference: p.reference,
+                  // On a quotation or proforma: which instalment it was.
+                  reference: bill.isSale ? p.reference : [p.notes, p.reference].filter(Boolean).join(", "),
                   receiptNumber: p.receiptNumber,
-                  advance: p.kind === "advance",
+                  advance: bill.isSale && p.kind === "advance",
                   cancelled: p.status === "cancelled",
                 })),
                 ...uses.map((u) => ({
@@ -270,11 +283,13 @@ async function BillContent({ params }: { params: Params }) {
                 notes: a.notes,
               }))}
             />
-          ) : (
-            <p className="mt-6 text-ui text-fg-2">
-              This format does not count as a sale, so it takes no rooms from inventory and has no payments. When the
-              client confirms, use {convertFormat ? `"Convert to ${convertFormat.layout === "gst" ? "GST" : "Non-GST"} Invoice"` : "More, then Make … from this"}:
-              everything is filled in for you, and prices can still be changed before you issue it.
+          ) : null}
+          {bill.isSale ? null : (
+            <p className="mt-4 text-ui text-fg-2">
+              Not a sale yet: it takes no rooms from inventory. Record the advance and each instalment here; every payment gets a
+              receipt, and the first one makes this a booking confirmation. At the end, use{" "}
+              {convertFormat ? `"Convert to ${convertFormat.layout === "gst" ? "GST" : "Non-GST"} Invoice"` : "More, then Make … from this"}: the
+              payments move onto the invoice, which shows only the balance.
             </p>
           )}
 

@@ -1,5 +1,5 @@
 import { Document, Packer, Paragraph, type Table } from "docx";
-import { gstinLine } from "@/lib/bill-document";
+import { gstinLine, planWords } from "@/lib/bill-document";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import type { CompanyPictures } from "./doc-assets";
@@ -81,10 +81,10 @@ export function renderReceiptDocx(data: ReceiptData, pictures: CompanyPictures) 
   const info: [string, string, boolean?][] = [];
   if (advance) info.push(["Received as", advanceUse(data)]);
   else if (data.bill) info.push(["Against", `${data.bill.title} ${data.bill.number} dated ${fmtDateLong(data.bill.date)}`]);
-  if (data.notes) info.push([advance ? "For" : "Note", data.notes]);
+  if (data.notes) info.push([advance || data.plan?.length ? "For" : "Note", data.notes]);
   if (data.bill && !advance && !data.cancelledOn) {
     info.push(
-      ["Bill total", inr(data.bill.total)],
+      [data.plan?.length ? "Booking total" : "Bill total", inr(data.bill.total)],
       ["Received so far, including this", inr(data.bill.receivedToDate)],
       ["Balance due", inr(Math.max(data.bill.total - data.bill.receivedToDate, 0)), true],
     );
@@ -99,6 +99,27 @@ export function renderReceiptDocx(data: ReceiptData, pictures: CompanyPictures) 
           cell([para(value, { bold: strong, align: "right" })], iw[1], { borders: "bottom" }),
         ]),
       ),
+    );
+  }
+  // A payment on a quotation: the whole plan as it stands after this payment.
+  if (data.plan?.length && !data.cancelledOn) {
+    const pw = [3000, 1900, CONTENT - 4900];
+    blocks.push(
+      para("Payment plan", { bold: true, size: 10, color: accent, before: 240, after: 80 }),
+      table(pw, [
+        ["Installment", "Amount (₹)", "Status"].map((h, i) =>
+          cell([para(h, { bold: true, size: 8, color: accent, align: i === 1 ? "right" : "left" })], pw[i], { shade: "F1F2F4", borders: "bottom", borderColor: accent }),
+        ),
+        ...data.plan.map((r) => [
+          cell([para(r.label, { bold: true })], pw[0], { borders: "bottom" }),
+          cell([para(r.amount > 0 ? inr(r.amount) : "-", { align: "right" })], pw[1], { borders: "bottom" }),
+          cell(
+            [para(`${r.state === "received" ? "✓ " : ""}${planWords(r)}`, { bold: r.state === "received" || r.state === "overdue", color: r.state === "overdue" ? "AD2A21" : undefined })],
+            pw[2],
+            { borders: "bottom" },
+          ),
+        ]),
+      ]),
     );
   }
   if (data.cancelledOn) {

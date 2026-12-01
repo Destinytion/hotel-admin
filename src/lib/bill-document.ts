@@ -1,4 +1,4 @@
-import { addDays, fmtDateLong, round2 } from "./format";
+import { addDays, fmtDateLong, inr, round2 } from "./format";
 
 /*
   One description of a bill, made the same way for the screen, the PDF and the
@@ -30,15 +30,80 @@ export const asLayout = (value: unknown): Layout =>
 /** Layouts whose items table puts the rate before the number and days, as on the user's proforma and quotation. */
 export const rateFirst = (layout: Layout) => layout === "proforma" || layout === "quotation";
 
-/** One instalment of a quotation's payment schedule. */
-export type ScheduleRow = { label: string; amount: number; due: string };
+/**
+ * One instalment of a quotation's payment schedule: a name, an amount, and
+ * when it is due, as a date (`dueOn`) or in words (`due`, "At check-in").
+ */
+export type ScheduleRow = { label: string; amount: number; due: string; dueOn: string };
 
-/** The schedule on the user's own Quotation; amounts are filled in on each quotation. */
+/** The schedule on the user's own Quotation; amounts and dates are filled in on each quotation. */
 export const defaultSchedule = (): ScheduleRow[] => [
-  { label: "1st Installment", amount: 0, due: "At the time of Booking" },
-  { label: "2nd Installment", amount: 0, due: "Before a Month of Check-in" },
-  { label: "3rd Installment", amount: 0, due: "At the time of Check-in" },
+  { label: "1st Installment", amount: 0, due: "For the confirmation of your booking", dueOn: "" },
+  { label: "2nd Installment", amount: 0, due: "1 month before check-in", dueOn: "" },
+  { label: "3rd Installment", amount: 0, due: "At the time of check-in", dueOn: "" },
 ];
+
+/** When an instalment is due, in words: "by 3 Dec 2026", or what was typed. */
+export const whenDue = (r: Pick<ScheduleRow, "due" | "dueOn">) => (isoDate(r.dueOn) ? `by ${fmtDateLong(r.dueOn)}` : r.due);
+
+const isoDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+export type PlanRow = ScheduleRow & {
+  /** What has come in against this instalment. */
+  received: number;
+  state: "received" | "part" | "due" | "overdue";
+};
+
+/**
+ * The payment plan against what has been received: money received is counted
+ * against the instalments in order, so the 1st is paid first. An unpaid
+ * instalment whose date has passed is overdue.
+ */
+export function planStatus(schedule: ScheduleRow[], received: number, today: string): PlanRow[] {
+  let left = Math.max(round2(received), 0);
+  return schedule.map((r) => {
+    const got = round2(Math.min(left, Math.max(r.amount, 0)));
+    left = round2(left - got);
+    const full = r.amount > 0 && got >= r.amount - 0.004;
+    const state: PlanRow["state"] = full
+      ? "received"
+      : got > 0
+        ? "part"
+        : isoDate(r.dueOn) && r.dueOn < today
+          ? "overdue"
+          : "due";
+    return { ...r, received: got, state };
+  });
+}
+
+/**
+ * A quotation's payment plan as printed: each instalment with its status, and
+ * one line above it. Before any payment: the advance needed to confirm. After:
+ * what has been received and the balance.
+ */
+export function planSummary(doc: Pick<BillDoc, "schedule" | "paid" | "today" | "total">) {
+  const paid = doc.paid ?? 0;
+  const rows = planStatus(scheduleShown(doc.schedule), paid, doc.today ?? "");
+  const line =
+    paid > 0.004
+      ? `Received so far ${inr(paid)} of ${inr(doc.total)}. Balance ${inr(Math.max(round2(doc.total - paid), 0))}.`
+      : rows[0]?.amount > 0
+        ? `Advance needed to confirm your booking: ${inr(rows[0].amount)} (${rows[0].label || "1st Installment"}).`
+        : null;
+  return { rows, line };
+}
+
+/** An instalment's status in words, for the documents: "Received", "Due by 3 Dec 2026", "Overdue (was due 3 Dec 2026)". */
+export function planWords(r: PlanRow) {
+  if (r.state === "received") return "Received";
+  if (r.state === "part") {
+    const rest = `${inr(r.received)} received, ${inr(round2(r.amount - r.received))} due`;
+    return isoDate(r.dueOn) ? `${rest} by ${fmtDateLong(r.dueOn)}` : r.due ? `${rest} (${r.due})` : rest;
+  }
+  if (r.state === "overdue") return `Overdue (was due ${fmtDateLong(r.dueOn)})`;
+  const when = whenDue(r);
+  return when ? (isoDate(r.dueOn) ? `Due ${when}` : when) : "Due";
+}
 
 /** A schedule from a bill's stored data, with anything malformed dropped. */
 export function readSchedule(data: unknown): ScheduleRow[] {
@@ -50,12 +115,13 @@ export function readSchedule(data: unknown): ScheduleRow[] {
       label: typeof r.label === "string" ? r.label : "",
       amount: Number.isFinite(Number(r.amount)) ? Number(r.amount) : 0,
       due: typeof r.due === "string" ? r.due : "",
+      dueOn: isoDate(r.dueOn) ? r.dueOn : "",
     }));
 }
 
 /** The schedule rows worth printing: those with a name, an amount or a due note. */
 export const scheduleShown = (rows: ScheduleRow[] | undefined) =>
-  (rows ?? []).filter((r) => r.label.trim() || r.due.trim() || r.amount > 0);
+  (rows ?? []).filter((r) => r.label.trim() || r.due.trim() || r.dueOn || r.amount > 0);
 
 /*
   What each of the user's formats asks for, taken from the Word files. The
@@ -231,10 +297,15 @@ export type BillDoc = {
   cancelled?: boolean;
   /** What a cancelled document is stamped with: "Cancelled", or "Declined" / "Revised" for a quotation or proforma. */
   cancelledLabel?: string;
-  /** What has been received, for the proforma's paid or not-paid line. Null on a draft. */
+  /**
+   * What has been received on it. Null on a draft. On a quotation or proforma,
+   * the payments recorded against it: once there is one, the booking is confirmed.
+   */
   paid?: number | null;
   /** Quotation: the payment schedule. */
   schedule?: ScheduleRow[];
+  /** Today, in India, to tell which instalments are overdue. */
+  today?: string;
 };
 
 /** Days between check-in and check-out, or 0 when either is missing. */
@@ -362,7 +433,11 @@ export function itemColumns(layout: Layout) {
 }
 
 /** Headings and wording that differ between layouts, shared by the screen, PDF and Word. */
-export function layoutWords(layout: Layout) {
+export function layoutWords(layout: Layout, bookingConfirmed = false) {
+  // A quotation the client has paid on is their booking confirmation, numbered the same.
+  if (layout === "quotation" && bookingConfirmed) {
+    return { number: "Booking No.", date: "Date", by: "From", to: "To", charges: "Cost Summary" };
+  }
   switch (layout) {
     case "proforma":
       return { number: "Proforma No.", date: "Date", by: "Invoice By", to: "Invoice To", charges: "Charges" };
@@ -372,6 +447,10 @@ export function layoutWords(layout: Layout) {
       return { number: "Invoice No.", date: "Invoice Date", by: "Billed By", to: "Billed To", charges: "Accommodation & Charges" };
   }
 }
+
+/** Whether this quotation has become a booking confirmation: issued, and money received on it. */
+export const isBookingConfirmation = (doc: Pick<BillDoc, "layout" | "paid" | "cancelled">) =>
+  doc.layout === "quotation" && !doc.cancelled && (doc.paid ?? 0) > 0.004;
 
 /** The quotation's sign-off: "Warm Regards," then the booking manager, their mobile and the company. */
 export function signOffLines(doc: BillDoc) {

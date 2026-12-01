@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { addDays, dayName, fmtDate, fmtDateLong, inr, round2, todayISO } from "@/lib/format";
 import { ListSkeleton, cx } from "@/components/ui";
+import { planStatus, readSchedule } from "@/lib/bill-document";
 import { nights } from "@/server/availability";
 import { roomCosts } from "@/server/payables";
 import { SearchButton } from "@/components/command-palette";
@@ -56,8 +57,9 @@ const initials = (name: string) =>
     .slice(0, 2)
     .join("");
 
-type Kind = "late" | "arrival" | "follow" | "call" | "unsent" | "release";
+type Kind = "late" | "instalment" | "arrival" | "follow" | "call" | "unsent" | "release";
 const KINDS: Record<Kind, { tile: string; icon: React.ReactNode; label: string }> = {
+  instalment: { tile: "bg-warn-soft text-warn", icon: <CalendarCheck size={20} />, label: "Instalment" },
   late: { tile: "bg-bad-soft text-bad", icon: <CalendarCheck size={20} />, label: "Payment" },
   arrival: { tile: "bg-warn-soft text-warn", icon: <Bed size={20} />, label: "Arrival" },
   follow: { tile: "bg-accent-soft text-accent", icon: <ChatCircleText size={20} />, label: "Enquiry" },
@@ -81,15 +83,24 @@ async function HomeContent() {
   const monthStart = `${today.slice(0, 8)}01`;
   const weekEnd = addDays(today, 6);
 
-  const [money, arrivals, quotes, unpaid, followUps, drafts, releasing, costs, hotelPaid] = await Promise.all([
-    db.execute<{ to_collect: number; owing: number; old_due: number; collected: number; billed: number }>(sql`
+  const [money, arrivals, quotes, unpaid, followUps, drafts, releasing, costs, hotelPaid, bookings] = await Promise.all([
+    db.execute<{ to_collect: number; owing: number; booked: number; old_due: number; collected: number; billed: number }>(sql`
       with open as (
         select b.total - coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0) as due, b.bill_date
         from bills b where b.status = 'final' and b.is_sale
+      ),
+      -- Confirmed bookings (a quotation or proforma with money taken) not yet invoiced: their balance is due too.
+      booked as (
+        select d.total - got.amount as due
+        from bills d
+        cross join lateral (select coalesce(sum(q.amount), 0) as amount from payments q where q.for_bill_id = d.id and q.status = 'active') got
+        where d.status = 'final' and not d.is_sale and got.amount > 0
+          and not exists (select 1 from bills ch where ch.source_bill_id = d.id and ch.is_sale and ch.status = 'final')
       )
       select
-        coalesce((select sum(due) from open where due > 0.004), 0)::float8 as to_collect,
+        (coalesce((select sum(due) from open where due > 0.004), 0) + coalesce((select sum(due) from booked where due > 0.004), 0))::float8 as to_collect,
         (select count(*) from open where due > 0.004)::int as owing,
+        (select count(*) from booked where due > 0.004)::int as booked,
         coalesce((select sum(due) from open where due > 0.004 and bill_date < ${addDays(today, -30)}::date), 0)::float8 as old_due,
         coalesce((select sum(amount) from payments where status = 'active' and paid_on between ${monthStart}::date and ${today}::date), 0)::float8 as collected,
         coalesce((select sum(total) from bills where status = 'final' and is_sale and bill_date between ${monthStart}::date and ${today}::date), 0)::float8 as billed
@@ -122,7 +133,10 @@ async function HomeContent() {
             (select min(l.check_in)::text from bill_lines l where l.bill_id = b.id and l.kind = 'room')
           ) as check_in,
           b.total::float8 as total,
-          coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid
+          (case when b.is_sale
+            then coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)
+            else coalesce((select sum(q.amount) from payments q where q.for_bill_id = b.id and q.status = 'active'), 0)
+          end)::float8 as paid
         from bills b
         join formats f on f.id = b.format_id
         join clients c on c.id = b.client_id
@@ -130,8 +144,11 @@ async function HomeContent() {
           select cc.phone from client_contacts cc where cc.client_id = c.id order by cc.is_primary desc, cc.created_at limit 1
         ) pc on true
         where b.status = 'final'
-          and (b.is_sale or (f.layout = 'proforma'
-            and not exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.status <> 'cancelled')))
+          and (b.is_sale or (
+            -- Not invoiced yet: a proforma, or a quotation the client has paid on (confirmed).
+            not exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.status <> 'cancelled')
+            and (f.layout = 'proforma'
+              or (f.layout = 'quotation' and exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')))))
       ) x
       where check_in::date between ${today}::date and ${weekEnd}::date
       order by check_in, client
@@ -153,6 +170,8 @@ async function HomeContent() {
       ) pc on true
       where b.status = 'final' and f.layout = 'quotation'
         and not exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.status <> 'cancelled')
+        -- A quotation the client has paid on is a confirmed booking, no longer waiting for an answer.
+        and not exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')
       order by b.bill_date, b.created_at
     `),
     // Bills still owed on, oldest first.
@@ -213,6 +232,24 @@ async function HomeContent() {
     db.execute<{ hotel_id: string; paid: number }>(sql`
       select hotel_id, sum(amount)::float8 as paid from hotel_payments where status = 'active' group by hotel_id
     `),
+    // Confirmed bookings not yet invoiced, with their payment plans, for instalment reminders.
+    db.execute<{ id: string; number: string; client: string; team: string | null; phone: string; company: string; data: unknown; received: number }>(sql`
+      select b.id, b.number,
+        coalesce(b.snapshot->'client'->>'name', c.name) as client,
+        nullif(b.data->'details'->>'bookingRef', '') as team,
+        coalesce(nullif(b.snapshot->'client'->>'phone', ''), pc.phone, '') as phone,
+        coalesce(b.snapshot->'company'->>'name', '') as company,
+        b.data,
+        got.amount::float8 as received
+      from bills b
+      join clients c on c.id = b.client_id
+      left join lateral (
+        select cc.phone from client_contacts cc where cc.client_id = c.id order by cc.is_primary desc, cc.created_at limit 1
+      ) pc on true
+      cross join lateral (select coalesce(sum(q.amount), 0) as amount from payments q where q.for_bill_id = b.id and q.status = 'active') got
+      where b.status = 'final' and not b.is_sale and got.amount > 0
+        and not exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.is_sale and ch.status = 'final')
+    `),
   ]);
 
   const m = money.rows[0];
@@ -235,14 +272,43 @@ async function HomeContent() {
   const groups = arrivals.rows.map((a) => ({
     ...a,
     name: a.team || a.client,
-    // A proforma has not been billed yet, so all of it is still to collect.
-    due: round2(a.is_sale ? a.total - a.paid : a.total),
+    // A bill: what is unpaid. A proforma or confirmed quotation: its total less what was taken on it.
+    due: round2(a.total - a.paid),
   }));
+
+  // Instalments of confirmed bookings that are overdue or due within a week.
+  const instalmentsDue = bookings.rows.flatMap((b) =>
+    planStatus(readSchedule(b.data), b.received, today)
+      .filter((r) => r.state !== "received" && r.amount > 0 && r.dueOn && r.dueOn <= addDays(today, 7))
+      .map((r) => ({ booking: b, row: r, left: round2(r.amount - r.received) })),
+  );
   const waiting = quotes.rows;
   const waitingTotal = round2(waiting.reduce((s, q) => s + q.total, 0));
 
   /* Today's list, most urgent first. */
   const todos: Todo[] = [];
+  const instalmentTodo = ({ booking: b, row: r, left }: (typeof instalmentsDue)[number]): Todo => ({
+    key: `inst-${b.id}-${r.label}`,
+    kind: r.state === "overdue" ? "late" : "instalment",
+    text: (
+      <>
+        <b>{b.team || b.client}</b>: {r.label} of <b>{inr(left)}</b>{" "}
+        {r.state === "overdue" ? `was due ${fmtDate(r.dueOn)}` : `due ${daysBetween(today, r.dueOn) === 0 ? "today" : arrivalWords(today, r.dueOn).replace(/^on /, "")}`}
+      </>
+    ),
+    sub: `Booking ${b.number}`,
+    action: {
+      label: "Remind",
+      whatsapp: true,
+      external: true,
+      href: whatsapp(
+        b.phone,
+        `Dear ${b.team || b.client},\n\nA gentle reminder that the ${r.label} of ${inr(left)} for your booking ${b.number} is due by ${fmtDateLong(r.dueOn)}.\n\n${b.company}`.trim(),
+      ),
+    },
+  });
+  // Instalments already overdue come first.
+  for (const i of instalmentsDue.filter((i) => i.row.state === "overdue")) todos.push(instalmentTodo(i));
   for (const g of groups.filter((g) => g.due > 0.004 && daysBetween(today, g.check_in) <= 3)) {
     todos.push({
       key: `arrive-${g.id}`,
@@ -284,6 +350,8 @@ async function HomeContent() {
     },
   });
   for (const b of unpaid.rows.filter((b) => b.age > 30)) todos.push(latePay(b));
+  // Instalments due in the coming week.
+  for (const i of instalmentsDue.filter((i) => i.row.state !== "overdue")) todos.push(instalmentTodo(i));
   for (const f of followUps.rows) {
     todos.push({
       key: `note-${f.id}`,
@@ -353,7 +421,7 @@ async function HomeContent() {
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const dateLine = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date());
   const soon = groups.filter((g) => daysBetween(today, g.check_in) <= 3).length;
-  const nudges = todos.filter((t) => t.kind === "late" || (t.kind === "arrival" && t.action.whatsapp)).length;
+  const nudges = todos.filter((t) => t.kind === "late" || t.kind === "instalment" || (t.kind === "arrival" && t.action.whatsapp)).length;
   const summary =
     [
       soon ? `${soon} group${soon > 1 ? "s" : ""} arrive${soon > 1 ? "" : "s"} in the next 3 days` : "",
@@ -408,7 +476,14 @@ async function HomeContent() {
           </span>
           <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums">{inr(m.to_collect)}</span>
           <span className="block text-ui text-fg-3">
-            {m.owing ? `from ${m.owing} bill${m.owing > 1 ? "s" : ""}` : "Nobody owes you anything"}
+            {m.owing || m.booked
+              ? `from ${[
+                  m.owing ? `${m.owing} bill${m.owing > 1 ? "s" : ""}` : "",
+                  m.booked ? `${m.booked} confirmed booking${m.booked > 1 ? "s" : ""}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" and ")}`
+              : "Nobody owes you anything"}
             {m.old_due > 0 ? <span className="font-medium text-bad"> · {inr(m.old_due)} is over a month old</span> : null}
           </span>
         </Link>

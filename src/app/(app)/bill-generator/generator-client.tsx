@@ -363,10 +363,12 @@ function GeneratorForm({
 
   function addLine(kind: Line["kind"], manual = false) {
     touch();
+    // Taken here, not inside the update below: React may run that twice, which skipped numbers.
+    const id = nextId.current++;
     setLines((prev) => [
       ...prev,
       {
-        id: nextId.current++,
+        id,
         kind,
         manual: kind === "room" && manual,
         roomTypeId: "",
@@ -528,7 +530,7 @@ function GeneratorForm({
       setShowGstin(Boolean(s.showGstin));
       if (s.details) setDetails({ ...emptyDetails(), ...s.details });
       setNotes(String(s.notes ?? ""));
-      setSchedule(Array.isArray(s.schedule) ? s.schedule : []);
+      setSchedule(Array.isArray(s.schedule) ? s.schedule.map((r: ScheduleRow) => ({ ...r, dueOn: r.dueOn ?? "" })) : []);
       const restored: Line[] = Array.isArray(s.lines) ? s.lines.map((l: Line) => ({ ...l, extra: l.extra ?? "" })) : [];
       setLines(restored);
       nextId.current = Math.max(0, ...restored.map((l) => l.id)) + 1;
@@ -955,7 +957,7 @@ function GeneratorForm({
                 </div>
                 <ul className="space-y-2">
                   {schedule.map((r, i) => (
-                    <li key={i} data-schedule-row className="grid grid-cols-[minmax(0,1fr)_110px_36px] gap-2 sm:grid-cols-[minmax(0,1fr)_120px_minmax(0,1.3fr)_36px] sm:items-end">
+                    <li key={i} data-schedule-row className="grid grid-cols-[minmax(0,1fr)_110px_36px] gap-2 sm:grid-cols-[minmax(0,1fr)_110px_150px_minmax(0,1.2fr)_36px] sm:items-end">
                       <Field label={i === 0 ? "Instalment" : ""} htmlFor={`sch-${i}-label`}>
                         <Input id={`sch-${i}-label`} aria-label="Instalment" value={r.label} onChange={(e) => setScheduleRow(i, { label: e.target.value })} />
                       </Field>
@@ -973,8 +975,12 @@ function GeneratorForm({
                           className="tabular-nums"
                         />
                       </Field>
-                      <Field label={i === 0 ? "When" : ""} htmlFor={`sch-${i}-due`} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto">
-                        <Input id={`sch-${i}-due`} aria-label="When" value={r.due} onChange={(e) => setScheduleRow(i, { due: e.target.value })} />
+                      {/* A date makes Home remind you before it is due; words cover "at check-in". */}
+                      <Field label={i === 0 ? "Due date" : ""} htmlFor={`sch-${i}-date`} className="row-start-2 sm:row-start-auto">
+                        <Input id={`sch-${i}-date`} aria-label="Due date" type="date" value={r.dueOn} onChange={(e) => setScheduleRow(i, { dueOn: e.target.value })} />
+                      </Field>
+                      <Field label={i === 0 ? "Or in words" : ""} htmlFor={`sch-${i}-due`} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto">
+                        <Input id={`sch-${i}-due`} aria-label="When, in words" placeholder="At check-in" value={r.due} onChange={(e) => setScheduleRow(i, { due: e.target.value })} />
                       </Field>
                       <Button
                         variant="ghost"
@@ -994,7 +1000,7 @@ function GeneratorForm({
                   <Button
                     onClick={() => {
                       touch();
-                      setSchedule((rows) => [...rows, { label: `Installment ${rows.length + 1}`, amount: 0, due: "" }]);
+                      setSchedule((rows) => [...rows, { label: `Installment ${rows.length + 1}`, amount: 0, due: "", dueOn: "" }]);
                     }}
                   >
                     <Plus size={16} weight="bold" />

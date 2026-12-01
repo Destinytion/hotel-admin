@@ -6,8 +6,11 @@ import {
   showsClientGstin,
   showsCompanyGstin,
   itemColumns,
+  isBookingConfirmation,
   layoutWords,
   daysShown,
+  planSummary,
+  planWords,
   rateFirst,
   scheduleShown,
   signOffLines,
@@ -51,8 +54,9 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
   const quote = layout === "quotation";
   // Proforma and quotation put the rate before the number and days.
   const rateCol = rateFirst(layout);
-  const words = layoutWords(layout);
+  const words = layoutWords(layout, isBookingConfirmation(doc));
   const schedule = quote ? scheduleShown(doc.schedule) : [];
+  const plan = planSummary(doc);
   const meta: [string, string][] = rateCol
     ? [
         [words.number, doc.number ?? "Draft"],
@@ -245,16 +249,21 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         {schedule.length ? (
           <View style={s.section} wrap={false}>
             <Text style={[s.heading, { color: accent }]}>Payment Schedule</Text>
+            {plan.line ? <Text style={[s.strong, { marginBottom: 4 }]}>{plan.line}</Text> : null}
             <View style={[s.row, { backgroundColor: HEAD, borderTopWidth: 1, borderBottomWidth: 1, borderColor: INK, fontWeight: 600, fontSize: 7.5 }]}>
-              <Text style={[s.cell, { width: "34%" }]}>Installment</Text>
-              <Text style={[s.cell, s.right, { width: "22%" }]}>Amount (₹)</Text>
-              <Text style={[s.cell, { width: "44%", paddingLeft: 12 }]}>Status</Text>
+              <Text style={[s.cell, { width: "30%" }]}>Installment</Text>
+              <Text style={[s.cell, s.right, { width: "20%" }]}>Amount (₹)</Text>
+              <Text style={[s.cell, { width: "50%", paddingLeft: 12 }]}>Status</Text>
             </View>
-            {schedule.map((r, i) => (
+            {plan.rows.map((r, i) => (
               <View key={i} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]}>
-                <Text style={[s.cell, s.strong, { width: "34%" }]}>{r.label}</Text>
-                <Text style={[s.cell, s.right, { width: "22%" }]}>{r.amount > 0 ? inr(r.amount) : "-"}</Text>
-                <Text style={[s.cell, { width: "44%", paddingLeft: 12 }]}>{r.due}</Text>
+                <Text style={[s.cell, s.strong, { width: "30%" }]}>{r.label}</Text>
+                <Text style={[s.cell, s.right, { width: "20%" }]}>{r.amount > 0 ? inr(r.amount) : "-"}</Text>
+                {/* Black and grey; red only for an instalment that is overdue. */}
+                <Text style={[s.cell, { width: "50%", paddingLeft: 12 }, r.state === "received" || r.state === "overdue" ? s.strong : {}, r.state === "overdue" ? { color: "#ad2a21" } : {}]}>
+                  {r.state === "received" ? "✓ " : ""}
+                  {planWords(r)}
+                </Text>
               </View>
             ))}
           </View>

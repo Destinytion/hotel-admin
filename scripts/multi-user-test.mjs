@@ -322,8 +322,8 @@ try {
   record("a refused bill leaves nothing behind (no stray drafts)", (await one("select count(*)::int as n from bills where status = 'draft'")).n === 0);
   // The test fills the form far faster than a person, which once made the price get lost.
   const wrongPrice = (await one("select count(*)::int as n from bill_lines where kind = 'room' and rate <> 5000")).n;
-  const wrongTotal = (await one("select count(*)::int as n from bills where status = 'final' and total <> 10000")).n;
-  record("every bill sold in the rush carries the inventory price (2 rooms x 5,000 = 10,000)", wrongPrice === 0 && wrongTotal === 0, `${wrongPrice} lines with a wrong rate, ${wrongTotal} bills with a wrong total`);
+  const wrongTotal = (await one("select count(*)::int as n from bills where status = 'final' and subtotal <> 10000")).n;
+  record("every bill sold in the rush carries the inventory price (2 rooms x 5,000 = 10,000 before tax)", wrongPrice === 0 && wrongTotal === 0, `${wrongPrice} lines with a wrong rate, ${wrongTotal} bills with a wrong total`);
 
   if (ONLY !== "rooms") {
     // ===================================================================
@@ -476,7 +476,7 @@ try {
     const billTotal = Number((await one("select total from bills where id = $1", [draftId])).total);
     record("the payment is recorded once, not twice", pay.n === 1 && pay.paid === billTotal, `${pay.n} payment(s), ${pay.paid} of ${billTotal}`);
     const payMessages = `${await asha.alertText()} ${await bilal.alertText()}`;
-    record("the second person is told nothing is outstanding", /Only ₹0 is outstanding/.test(payMessages), payMessages.trim());
+    record("the second person is told nothing is outstanding", /Only ₹0 is still to be received/.test(payMessages), payMessages.trim());
 
     // ===================================================================
     section("Two people cancel the same bill");

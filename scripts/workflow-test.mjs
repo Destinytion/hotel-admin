@@ -119,7 +119,7 @@ try {
   await evaluate(`document.getElementById("email").value = ${q(EMAIL)}; document.getElementById("password").value = ${q(PASSWORD)}; document.querySelector("form").requestSubmit()`);
   await waitFor("location.pathname === '/'");
   record("sign in", (await pathname()) === "/");
-  record("home shows empty states on a new database", await waitFor(hasText("Nothing is waiting for payment.")));
+  record("home shows empty states on a new database", (await waitFor(hasText("Nobody owes you anything"))) && (await waitFor(hasText("You are all caught up"))));
   await shot("db-home-empty");
 
   // ---- settings: companies ----
@@ -272,7 +272,8 @@ try {
   await evaluate(`[...document.querySelectorAll("tbody a")].find((a) => a.textContent.includes(${q(number2)})).click()`);
   await waitFor("location.pathname.startsWith('/bills/')");
   await ready("button");
-  await clickText("Make a bill from this");
+  // A proforma's next step on its track is the GST invoice.
+  await clickText("Convert to GST Invoice");
   await waitFor("location.pathname === '/bill-generator' && location.search.includes('bill=')");
   record("quotation can be turned into a bill draft", await waitFor(hasText("Edit draft")));
   await ready("#company");

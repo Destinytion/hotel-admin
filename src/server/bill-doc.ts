@@ -1,6 +1,7 @@
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { schema } from "@/db";
 import { asLayout, readDetails, readSchedule, type BillDoc, type DocClient, type DocCompany } from "@/lib/bill-document";
+import { todayISO } from "@/lib/format";
 import type { Executor } from "./availability";
 
 type Snapshot = {
@@ -41,7 +42,12 @@ export async function loadBillDoc(ex: Executor, billId: string) {
       .where(eq(schema.clientContacts.clientId, bill.clientId))
       .orderBy(desc(schema.clientContacts.isPrimary), asc(schema.clientContacts.createdAt))
       .limit(1),
-    ex.execute<{ paid: number }>(sql`select coalesce(sum(amount), 0)::float8 as paid from bill_receipts where bill_id = ${bill.id}`),
+    // An invoice: its payments and advances used on it. A quotation or proforma: the payments taken on it.
+    bill.isSale
+      ? ex.execute<{ paid: number }>(sql`select coalesce(sum(amount), 0)::float8 as paid from bill_receipts where bill_id = ${bill.id}`)
+      : ex.execute<{ paid: number }>(
+          sql`select coalesce(sum(amount), 0)::float8 as paid from payments where for_bill_id = ${bill.id} and status = 'active'`,
+        ),
   ]);
   const data = (bill.data ?? {}) as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; billTo?: Partial<DocClient>; showGstin?: boolean; revisedBy?: string };
   // A finalised bill has its snapshot; a draft has the client as typed on it.
@@ -66,9 +72,13 @@ export async function loadBillDoc(ex: Executor, billId: string) {
     phone: snap?.client?.phone ?? contact[0]?.phone ?? "",
   };
 
+  const layout = asLayout(snap?.format?.layout ?? format.layout);
+  const paid = bill.status === "draft" ? null : (paidRow.rows[0]?.paid ?? 0);
+  // Once the client has paid on a quotation, the same document is their booking confirmation.
+  const confirmed = layout === "quotation" && bill.status === "final" && (paid ?? 0) > 0.004;
   const doc: BillDoc = {
-    layout: asLayout(snap?.format?.layout ?? format.layout),
-    title: snap?.format?.title ?? format.title,
+    layout,
+    title: confirmed ? "Booking Confirmation" : (snap?.format?.title ?? format.title),
     number: bill.number,
     billDate: bill.billDate,
     company: docCompany,
@@ -91,12 +101,14 @@ export async function loadBillDoc(ex: Executor, billId: string) {
     discountPercent: data.discountPercent ?? null,
     showGstin: Boolean(data.showGstin),
     total: Number(bill.total),
-    notes: data.notes ?? "",
+    // The letter's "Below is the Quotation…" reads "Below is the confirmation…" once the booking is confirmed.
+    notes: confirmed ? (data.notes ?? "").replace(/\bthe quotation\b/gi, "the confirmation") : (data.notes ?? ""),
     cancelled: bill.status === "cancelled",
     // A quotation or proforma is declined or replaced by a revision, not cancelled like a bill.
     cancelledLabel: bill.isSale ? "Cancelled" : data.revisedBy ? "Revised" : "Declined",
-    paid: bill.status === "draft" ? null : (paidRow.rows[0]?.paid ?? 0),
+    paid,
     schedule: readSchedule(bill.data),
+    today: todayISO(),
   };
   return { bill, doc, companyId: company.id };
 }

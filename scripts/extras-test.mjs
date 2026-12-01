@@ -1,5 +1,5 @@
 // Tests the spreadsheet import, editing rooms held, what is owed to hotels,
-// using part of an advance, several contact people, WhatsApp, vouchers,
+// using part of an advance, several contact people, WhatsApp,
 // search, and that every screen fits a phone without sideways scrolling.
 //
 // Run against a throwaway database with one login and nothing else:
@@ -481,28 +481,13 @@ try {
   record("the payments list shows where an advance went and what is left", await me.waitFor(`document.querySelector('[data-report=payments]')?.innerText.includes('Advance, used on') && document.querySelector('[data-report=payments]')?.innerText.includes('₹8,000 left')`));
 
   // =====================================================================
-  section("WhatsApp and the voucher");
+  section("WhatsApp");
   await me.goto(`/bills/${BILL.id}`);
   const wa = await me.eval("document.querySelector('[data-whatsapp]')?.href ?? ''");
   const waText = decodeURIComponent(wa.split("?text=")[1] ?? "");
   record("WhatsApp opens a chat with the client's number, with 91 added", wa.startsWith("https://wa.me/919811122334?text="), wa.slice(0, 40));
   record("the message names the bill, the balance and the bank details", waText.includes(`Invoice ${BILL.number}`) && waText.includes("Balance due ₹51,500") && waText.includes("HDFC Bank"), waText.replace(/\n/g, " / "));
   record("each payment's receipt can be sent", await me.waitFor("document.querySelector('[data-share-receipt]')"));
-  await me.click("Voucher");
-  await me.waitFor("document.getElementById('v-guests')");
-  await me.setValue("#v-guests", "Mr Arjun Sharma\nMrs Neha Sharma");
-  await me.setValue(`#v-conf-${LINE_DELUXE}`, "LVP-88231");
-  await me.setValue("#v-requests", "Early check-in please");
-  await me.click("Save voucher");
-  await me.sees("Saved");
-  const saved = (await one("select voucher from bills where id = $1", [BILL.id])).voucher;
-  record("the voucher's guests, confirmation number and requests are saved", saved?.guests === "Mr Arjun Sharma\nMrs Neha Sharma" && saved.confirmations[LINE_DELUXE] === "LVP-88231" && saved.requests === "Early check-in please", j(saved));
-  const voucher = await me.eval("document.querySelector('[aria-label=\"Voucher preview\"]').innerText");
-  record("the voucher shows guests, check-out day and confirmation, and services by name", voucher.includes("Mrs Neha Sharma") && voucher.includes("Confirmation no. LVP-88231") && voucher.includes("Airport transfer") && !voucher.includes("Innova"));
-  record("the voucher shows no prices", !voucher.includes("₹"));
-  const vwa = decodeURIComponent((await me.eval("document.querySelector('[data-whatsapp]').href")).split("?text=")[1]);
-  record("the voucher can go on WhatsApp with the confirmation number", vwa.includes("Confirmation no. LVP-88231") && vwa.includes("Guests: Mr Arjun Sharma, Mrs Neha Sharma"));
-  await me.shot("ex-voucher");
 
   // =====================================================================
   section("Search");
@@ -579,7 +564,7 @@ try {
   section("Every screen fits a phone");
   await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await me.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  const screens = ["/", "/bill-generator", "/bills", `/bills/${BILL.id}`, `/bills/${BILL.id}/voucher`, "/clients", `/clients?open=${C1.id}`, "/inventory", `/inventory?room=${DELUXE}`, "/payments", "/payments/hotels", "/reports", "/import", "/activity", "/settings"];
+  const screens = ["/", "/bill-generator", "/bills", `/bills/${BILL.id}`, "/clients", `/clients?open=${C1.id}`, "/inventory", `/inventory?room=${DELUXE}`, "/payments", "/payments/hotels", "/reports", "/import", "/activity", "/settings"];
   mkdirSync(`${OUT}\\phone`, { recursive: true });
   const wide = [];
   for (const path of screens) {

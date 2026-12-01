@@ -1,4 +1,4 @@
-import { CompanyChip } from "@/components/ui";
+import { CompanyChip, cx } from "@/components/ui";
 
 const DOC_INK = "#1a1c20";
 import {
@@ -8,8 +8,11 @@ import {
   showsClientGstin,
   showsCompanyGstin,
   itemColumns,
+  isBookingConfirmation,
   layoutWords,
   daysShown,
+  planSummary,
+  planWords,
   rateFirst,
   scheduleShown,
   signOffLines,
@@ -38,11 +41,12 @@ export function BillPaper({ data }: { data: PaperData }) {
   // Bills are kept plain: black and grey only, whatever the company's app colour.
   const accent = DOC_INK;
   const cols = itemColumns(layout);
-  const words = layoutWords(layout);
+  const words = layoutWords(layout, isBookingConfirmation(data));
   const rows = detailRows(data);
   const quote = layout === "quotation";
   const rateCol = rateFirst(layout);
   const schedule = quote ? scheduleShown(data.schedule) : [];
+  const plan = planSummary(data);
 
   const meta: [string, string][] = rateCol
     ? [
@@ -266,6 +270,7 @@ export function BillPaper({ data }: { data: PaperData }) {
           <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
             Payment Schedule
           </h3>
+          {plan.line ? <p data-plan-line className="mb-1.5 font-semibold">{plan.line}</p> : null}
           <table data-schedule className="w-full border-collapse tabular-nums">
             <thead>
               <tr className="border-y border-paper-ink bg-[#f3f4f6] text-left text-[9.5px] text-paper-ink">
@@ -275,11 +280,15 @@ export function BillPaper({ data }: { data: PaperData }) {
               </tr>
             </thead>
             <tbody>
-              {schedule.map((r, i) => (
-                <tr key={i} className="border-b border-paper-line">
+              {plan.rows.map((r, i) => (
+                <tr key={i} data-plan-state={r.state} className="border-b border-paper-line">
                   <td className="px-1.5 py-1.5 font-medium">{r.label}</td>
                   <td className="px-1.5 py-1.5 text-right">{r.amount > 0 ? inr(r.amount) : "-"}</td>
-                  <td className="px-1.5 py-1.5">{r.due}</td>
+                  {/* Black and grey; red only for an instalment that is overdue. */}
+                  <td className={cx("px-1.5 py-1.5", r.state === "received" && "font-semibold", r.state === "overdue" && "font-semibold text-[#ad2a21]")}>
+                    {r.state === "received" ? "✓ " : ""}
+                    {planWords(r)}
+                  </td>
                 </tr>
               ))}
             </tbody>

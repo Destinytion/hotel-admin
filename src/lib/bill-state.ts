@@ -10,6 +10,8 @@ export function billState(row: {
   revised?: boolean;
   /** A quotation or proforma an invoice has been made from. */
   converted?: boolean;
+  /** A quotation or proforma with money received on it: the booking is confirmed. */
+  confirmed?: boolean;
 }): { label: string; tone: Tone } {
   if (row.status === "draft") return { label: "Draft", tone: "muted" };
   if (row.status === "cancelled") {
@@ -17,7 +19,10 @@ export function billState(row: {
     if (!row.isSale) return { label: row.revised ? "Revised" : "Declined", tone: "muted" };
     return { label: "Cancelled", tone: "bad" };
   }
-  if (!row.isSale) return row.converted ? { label: "Converted", tone: "ok" } : { label: "Issued", tone: "muted" };
+  if (!row.isSale) {
+    if (row.converted) return { label: "Converted", tone: "ok" };
+    return row.confirmed ? { label: "Confirmed", tone: "ok" } : { label: "Issued", tone: "muted" };
+  }
   if (row.paid >= row.total) return { label: "Paid", tone: "ok" };
   if (row.paid > 0) return { label: "Part paid", tone: "warn" };
   return { label: "Unpaid", tone: "warn" };

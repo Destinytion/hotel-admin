@@ -86,20 +86,24 @@ async function makeBill(formatName, { tax = 0, discount = 0, discountPercent = f
   }
   // The booking first; the room added after it takes its dates by itself.
   await fillIf("#d-ref", "Team Alpha");
-  if (formatName !== "Proforma Invoice") await fillIf("#d-place", "Madhya Pradesh");
+  // Place of supply is picked from the city list (GST and Non-GST bills only).
+  if (await me.eval("Boolean(document.getElementById('d-city'))")) {
+    await me.clickSel("#d-city");
+    await me.setValue('input[aria-label="Search by city or state"]', "Indore");
+    await me.waitFor("[...document.querySelectorAll('#d-city-options li')].some((li) => li.textContent.trim() === 'Indore, Madhya Pradesh')");
+    await me.eval("[...document.querySelectorAll('#d-city-options li')].find((li) => li.textContent.trim() === 'Indore, Madhya Pradesh').click()");
+  }
   await me.setValue("#d-hotel", "Radisson Blu");
   await fillIf("#d-haddr", "Ring Road, Indore");
   await me.setValue("#d-in", CHECK_IN);
   await me.setValue("#d-out", addDays(CHECK_IN, 2));
   await fillIf("#d-members", "20");
-  await fillIf("#d-rooms", "4 Deluxe Room");
-  await fillIf("#d-occ", "Triple sharing");
-  await fillIf("#d-meal", "Breakfast and dinner");
-  await fillIf("#d-transport", "AC bus, station pick-up");
   // No rooms are held in this test's inventory, so the one room button is for a typed room.
+  // Rooms, sharing and meals are typed once, on the room; the booking details are filled from it.
   await me.click("Add room");
-  roomDates[formatName] = await me.eval(`[document.getElementById("line-1-in").value, document.getElementById("line-1-nights").value].join(" ")`);
+  roomDates[formatName] = await me.eval("document.querySelector('[data-room-dates]')?.innerText ?? ''");
   await me.setValue("#line-1-desc", "Deluxe Room, Radisson Blu, Indore");
+  await me.setValue("#line-1-extra", "Triple sharing, Breakfast and dinner");
   await me.setValue("#line-1-qty", 4);
   await me.setValue("#line-1-rate", 3000);
   await me.click("Add item");
@@ -139,8 +143,8 @@ try {
   section("The company is there from the start");
   await me.goto("/settings");
   record(
-    "Settings lists Destinytion Hospitality & Events with its logo, GSTIN and three formats",
-    await me.waitFor("document.body.innerText.includes('Destinytion Hospitality & Events') && document.body.innerText.includes('GSTIN 23AERPU4151P1ZR') && document.body.innerText.includes('GST Bill, Non-GST Bill, Proforma Invoice') && [...document.images].some((i) => i.src.includes('/logo') && i.naturalWidth > 0)"),
+    "Settings lists Destinytion Hospitality & Events with its logo, GSTIN and its formats",
+    await me.waitFor("document.body.innerText.includes('Destinytion Hospitality & Events') && document.body.innerText.includes('GSTIN 23AERPU4151P1ZR') && ['GST Bill', 'Non-GST Bill', 'Proforma Invoice', 'Quotation'].every((n) => document.body.innerText.includes(n)) && [...document.images].some((i) => i.src.includes('/logo') && i.naturalWidth > 0)"),
   );
   await me.click("Edit");
   record("the company form shows its logo and stamp", await me.waitFor("[...document.querySelectorAll('[data-panel] img')].filter((i) => i.naturalWidth > 0).length === 2"));
@@ -158,6 +162,8 @@ try {
   await me.click("Add item");
   await me.setValue("#line-1-desc", "Sightseeing");
   await me.setValue("#line-1-rate", 1000);
+  record("a new bill starts at 5% GST", (await me.eval("document.getElementById('tax').value")) === "5");
+  await me.setValue("#tax", 0);
   await me.click("Finalise");
   record("finalising a GST bill at 0% GST warns first", await me.waitFor("document.querySelector('[data-gst-warning]')"));
   await me.click("Back");
@@ -174,7 +180,7 @@ try {
   // =====================================================================
   section("GST bill");
   const gst = await makeBill("GST Bill", { tax: 18 });
-  record("a room added after the booking takes its check-in and nights", roomDates["GST Bill"] === `${CHECK_IN} 2`, roomDates["GST Bill"]);
+  record("a room added after the booking follows its dates", roomDates["GST Bill"].includes("2 nights, as booked"), roomDates["GST Bill"]);
   record("the GST bill is numbered in its series", gst.bill.number === `DHE/${FY}/0001`, gst.bill.number);
   record(
     "items add up: rooms 2 nights x 4 x 3,000, food 20 x 2 days x 500, transport; GST 18%",
@@ -183,9 +189,11 @@ try {
   );
   const screen = await me.eval("document.querySelector('[aria-label=\"Bill preview\"]').innerText.replace(/\\s+/g, ' ')");
   const gstWanted = [
-    "INVOICE", gst.bill.number, "Place of Supply", "Madhya Pradesh", "Booking Ref", "Team Alpha",
+    "INVOICE", gst.bill.number, "Place of Supply", "Indore, Madhya Pradesh", "Booking Ref", "Team Alpha",
     "Billed By", "GSTIN: 23AERPU4151P1ZR", "Billed To", "Sage University", "GSTIN: 23ABCDE1234F1Z5",
     "Booking Details", "Radisson Blu", longDate(CHECK_IN), longDate(addDays(CHECK_IN, 2)), "Triple sharing",
+    // Filled from the charges, not typed again.
+    "Breakfast and dinner)", "Includes", "Food Expense, Transport",
     "Accommodation & Charges", "Deluxe Room, Radisson Blu, Indore", "Food Expense", "₹24,000", "₹20,000", "₹8,000",
     "GST Calculation", "CGST", "SGST", "9%", "₹4,680", "Total GST", "₹9,360", "Grand Total (incl. GST)", "₹61,360",
     "Rupees Sixty One Thousand Three Hundred Sixty Only", "This is an electronically generated document; no signature is required.",
@@ -218,12 +226,13 @@ try {
   const non = await makeBill("Non-GST Bill", { walkIn: WALK_IN });
   const added = await one("select c.name, c.address, cc.phone from clients c left join client_contacts cc on cc.client_id = c.id where c.name = $1", [WALK_IN.name]);
   record("a name typed for the first time becomes a client, with the address and phone typed", added?.address === WALK_IN.address && added?.phone === WALK_IN.phone && non.bill.client_id !== null, JSON.stringify(added));
-  record("the Non-GST bill has its own series and no tax", non.bill.number === `DHE/N/${FY}/0001` && Number(non.bill.tax_total) === 0 && Number(non.bill.total) === 52000, `${non.bill.number}, ${non.bill.total}`);
+  // The Non-GST bill charges the 5% tax too; it only leaves the GSTINs off.
+  record("the Non-GST bill has its own series and 5% tax", non.bill.number === `DHE/N/${FY}/0001` && Number(non.bill.tax_total) === 2600 && Number(non.bill.total) === 54600, `${non.bill.number}, ${non.bill.total}`);
   f = await files("non-gst", non.id);
-  const nonWanted = ["INVOICE", "Team Alpha", "Rakesh Jain", "12 MG Road, Bhopal", "Booking Details", "Members", "Grand Total", "₹52,000", "Rupees Fifty Two Thousand Only"];
+  const nonWanted = ["INVOICE", "Team Alpha", "Rakesh Jain", "12 MG Road, Bhopal", "Booking Details", "Members", "GST @ 5%", "Grand Total", "₹54,600", "Rupees Fifty Four Thousand Six Hundred Only"];
   miss = missingFrom(f.pdfText.text.toUpperCase(), nonWanted.map((w) => w.toUpperCase()));
   record("the Non-GST PDF has every part of its format", miss.length === 0, miss.join(" | "));
-  record("the Non-GST bill shows no GSTIN and no GST", !f.pdfText.text.includes("23AERPU4151P1ZR") && !f.pdfText.text.includes("CGST") && !f.wordText.includes("23AERPU4151P1ZR"));
+  record("the Non-GST bill shows no GSTIN and no CGST/SGST split", !f.pdfText.text.includes("23AERPU4151P1ZR") && !f.pdfText.text.includes("CGST") && !f.wordText.includes("23AERPU4151P1ZR"));
   await me.shot("formats\\non-gst-screen", true);
 
   // =====================================================================
@@ -236,9 +245,9 @@ try {
   );
   f = await files("proforma", pro.id);
   const proWanted = [
-    "PROFORMA INVOICE", "Invoice By", "Invoice To", "Meal plan", "Breakfast and dinner",
+    "PROFORMA INVOICE", "Invoice By", "Invoice To", "Includes", "Breakfast and dinner",
     "Amount per Day", "Total Days of Stay", "GST @ 5%", "₹2,600", "Discount (10%)", "- ₹5,200", "Total Amount", "₹49,400",
-    "Rupees Forty Nine Thousand Four Hundred Only", "AMOUNT NOT PAID",
+    "Rupees Forty Nine Thousand Four Hundred Only",
     // The proforma's note from the user's own format, kept as a note.
     "Please proceed with the payment to the account detailed below:", "Kindly Complete Full Amount before Specific Date.", "Current Account Details", "Bank Name- Central Bank of India", "Account number = 5320185694", "Ifsc code- CBIN0281384",
   ];

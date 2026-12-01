@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/session";
 import { addDays, fiscalYear, fmtDate, inr, isISODate, round2 } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { conflict, logActivity, userName } from "@/server/activity";
+import { useDocumentPayments } from "@/server/bookings";
 import { nights, summariseStay, type StayAvailability } from "@/server/availability";
 import { asLayout, billTotals, emptyDetails, guessClientType, hasField, type BookingDetails, type DocClient, type ScheduleRow } from "@/lib/bill-document";
 
@@ -56,9 +57,11 @@ function cleanSchedule(input: ScheduleRow[] | undefined): ScheduleRow[] {
     .map((r, i) => {
       const amount = Number(r?.amount ?? 0);
       if (!Number.isFinite(amount) || amount < 0) throw new UserError(`Instalment ${i + 1}: the amount must be 0 or more.`);
-      return { label: text(String(r?.label ?? ""), 100), amount: round2(amount), due: text(String(r?.due ?? ""), 200) };
+      const dueOn = String(r?.dueOn ?? "");
+      if (dueOn && !isISODate(dueOn)) throw new UserError(`Instalment ${i + 1}: pick a valid due date.`);
+      return { label: text(String(r?.label ?? ""), 100), amount: round2(amount), due: text(String(r?.due ?? ""), 200), dueOn };
     })
-    .filter((r) => r.label || r.due || r.amount > 0);
+    .filter((r) => r.label || r.due || r.dueOn || r.amount > 0);
 }
 
 /** Booking details as typed, trimmed, with dates checked. */
@@ -402,7 +405,17 @@ export async function saveBill(input: BillInput, finalise: boolean) {
           })
           .where(eq(schema.bills.id, billId));
 
-        // 4. A revision replaces the quotation or proforma it was made from: that one is marked "Revised".
+        // 4. An invoice made from a quotation or proforma takes over the payments received on it.
+        if (format.countsAsSale) {
+          const [me] = await tx.select({ sourceBillId: schema.bills.sourceBillId }).from(schema.bills).where(eq(schema.bills.id, billId));
+          await useDocumentPayments(
+            tx,
+            { id: billId, number, total: total.toFixed(2), companyId: company.id, clientId: client.id, sourceBillId: me?.sourceBillId ?? null },
+            user.id,
+          );
+        }
+
+        // 5. A revision replaces the quotation or proforma it was made from: that one is marked "Revised".
         if (revises) {
           const replaced = await tx
             .update(schema.bills)

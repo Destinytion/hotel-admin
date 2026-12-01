@@ -8,12 +8,18 @@ import { inr, isISODate, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity } from "@/server/activity";
 import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
+import { documentReceived } from "@/server/bookings";
 import { PROFORMA_NOTE, QUOTATION_NOTE, asLayout, defaultSchedule, readSchedule, type Layout } from "@/lib/bill-document";
 
 /** The note a format starts with, from the user's own formats. */
 const starterNote = (layout: Layout) => (layout === "proforma" ? PROFORMA_NOTE : layout === "quotation" ? QUOTATION_NOTE : "");
 
-/** Records money received against a bill, with its own receipt number. */
+/*
+  Records money received, with its own receipt number. On an invoice it is a
+  payment on that invoice. On a quotation or proforma it is the advance or an
+  instalment: kept as an advance tied to the document (it confirms the
+  booking), and used on the invoice made from it when that is issued.
+*/
 export async function recordPayment(input: {
   billId: string;
   amount: number;
@@ -36,12 +42,23 @@ export async function recordPayment(input: {
         .where(eq(schema.bills.id, input.billId))
         .for("update");
       if (!bill) throw new UserError("That bill could not be found.");
-      if (bill.status !== "final" || !bill.isSale) {
-        throw new UserError("Payments can only be recorded on a finalised bill.");
+      if (bill.status !== "final") {
+        throw new UserError("Payments can only be recorded once it is issued.");
       }
-      const outstanding = await billOutstanding(tx, bill);
-      if (amount > outstanding) {
-        throw new UserError(`Only ${inr(outstanding)} is outstanding on this bill.`);
+      const onDocument = !bill.isSale;
+      if (onDocument) {
+        // Converted already: money now goes on the invoice made from it.
+        const [made] = await tx
+          .select({ number: schema.bills.number })
+          .from(schema.bills)
+          .where(and(eq(schema.bills.sourceBillId, bill.id), eq(schema.bills.isSale, true), eq(schema.bills.status, "final")));
+        if (made) throw new UserError(`This was converted to ${made.number}. Record the payment there.`);
+      }
+      const outstanding = onDocument
+        ? round2(Number(bill.total) - (await documentReceived(tx, bill.id)))
+        : await billOutstanding(tx, bill);
+      if (amount > outstanding + 0.004) {
+        throw new UserError(`Only ${inr(Math.max(outstanding, 0))} is still to be received on this.`);
       }
       const [[company], [client]] = await Promise.all([
         tx.select().from(schema.companies).where(eq(schema.companies.id, bill.companyId)),
@@ -53,8 +70,10 @@ export async function recordPayment(input: {
         .values({
           companyId: bill.companyId,
           clientId: bill.clientId,
-          billId: bill.id,
-          kind: "payment",
+          // On a quotation or proforma: an advance tied to it, used on its invoice later.
+          billId: onDocument ? null : bill.id,
+          forBillId: onDocument ? bill.id : null,
+          kind: onDocument ? "advance" : "payment",
           amount: amount.toFixed(2),
           mode: text(input.mode, 40),
           reference: text(input.reference, 200),
@@ -70,8 +89,8 @@ export async function recordPayment(input: {
         action: "recorded",
         entity: "payment",
         entityId: payment.id,
-        summary: `a payment of ${inr(amount)} on ${bill.number}, receipt ${receiptNumber}`,
-        detail: { billId: bill.id, amount },
+        summary: `a payment of ${inr(amount)} on ${bill.number}${input.notes ? ` (${text(input.notes, 100)})` : ""}, receipt ${receiptNumber}`,
+        detail: { billId: bill.id, amount, ...(onDocument ? { advance: true } : {}) },
       });
       return { id: payment.id, receiptNumber };
     });
@@ -109,50 +128,6 @@ export async function cancelBill(id: string) {
         entityId: id,
         summary: `${cancelled[0].number}` + (freed.length ? `, freeing ${inr(freedTotal)} of advances` : ""),
       });
-    });
-    refresh();
-    return null;
-  });
-}
-
-export type Voucher = {
-  /** One name per line. */
-  guests: string;
-  /** The hotel's confirmation number for each room line, by line id. */
-  confirmations: Record<string, string>;
-  /** Requests for the hotel: arrival time, bed type and the like. */
-  requests: string;
-};
-
-/** Saves what the hotel voucher adds to a bill. Prices are never on a voucher. */
-export async function saveVoucher(billId: string, input: Voucher) {
-  return run(async () => {
-    const user = await requireUser();
-    if (!isUuid(billId)) throw new UserError("That bill could not be found.");
-    const [bill] = await db.select().from(schema.bills).where(eq(schema.bills.id, billId));
-    if (!bill || bill.status === "draft") throw new UserError("A voucher is made from a finalised bill.");
-    const lineIds = new Set(
-      (await db.select({ id: schema.billLines.id }).from(schema.billLines).where(eq(schema.billLines.billId, billId))).map(
-        (l) => l.id,
-      ),
-    );
-    const confirmations: Record<string, string> = {};
-    for (const [lineId, value] of Object.entries(input.confirmations ?? {})) {
-      const clean = text(String(value ?? ""), 100);
-      if (lineIds.has(lineId) && clean) confirmations[lineId] = clean;
-    }
-    const voucher: Voucher = {
-      guests: text(input.guests ?? "", 2000),
-      confirmations,
-      requests: text(input.requests ?? "", 2000),
-    };
-    await db.update(schema.bills).set({ voucher }).where(eq(schema.bills.id, billId));
-    await logActivity(db, {
-      userId: user.id,
-      action: "updated the voucher of",
-      entity: "bill",
-      entityId: billId,
-      summary: `${bill.number}`,
     });
     refresh();
     return null;

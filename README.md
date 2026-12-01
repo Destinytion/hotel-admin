@@ -8,7 +8,7 @@ A private admin app for a hospitality agency: bills, clients and room inventory,
 - **Your formats.** Bills come out in the business's own layouts: the GST bill (with CGST and SGST) and the Non-GST bill, both titled "Invoice", the Proforma Invoice (with the payment note and bank details), and the Quotation (a letter with the event, cost summary, payment schedule and the booking manager's sign-off; not a sale, and "Make a bill from this" turns it into a bill); any of them can have a discount in rupees or %; receipts in its Payment Receipt layout. Each has the company's logo and stamp, and downloads as PDF or Word.
 - **Inventory.** Rooms held at each hotel by night, with a price. What is sold is counted from finalised bills, so "rooms left" is always current. Selling more than is left is refused. A block can be edited, but never shrunk below rooms already sold.
 - **Clients.** Any number of contact people, notes with follow-up dates, and a timeline of bills and payments with the outstanding balance.
-- **Bills.** Every bill from every company in one list. Each bill can be printed, paid, cancelled, copied, sent on WhatsApp, or turned into a hotel voucher (guest names, confirmation numbers, no prices).
+- **Bills.** Every bill from every company in one list. Each bill can be printed, paid, cancelled, copied or sent on WhatsApp.
 - **Payments.** Receipts as PDF, advances that can be used whole or in parts across bills, and what you owe each hotel (Payments, To hotels), worked out from your blocks: every room held, or only rooms sold, as set on each block.
 - **Import.** Clients or rooms held from Google Sheets (pasted cells or a shared link), Excel (.xlsx) or CSV, with a check of every row before anything is saved.
 - **Search.** Ctrl+K anywhere finds clients, bills, rooms and receipts.
@@ -53,7 +53,8 @@ The suites drive a real browser (Microsoft Edge) against a running copy of the a
 - `scripts/receipts-test.mjs`: PDF receipts and advances, including numbering when two people record at once. It opens every PDF and reads its text.
 - `scripts/reports-test.mjs`: Payments and Reports. It adds its own bills, works out every figure itself, and compares them with the screens and the Excel downloads.
 - `scripts/formats-test.mjs`: the three bill formats and the receipt, made on the Bill Generator and read back from the screen, the PDF and the Word file. Needs `npm run db:seed` on the test database first.
-- `scripts/extras-test.mjs`: importing from pasted cells and a real Excel file, editing rooms held, what is owed to hotels, using part of an advance, several contacts, WhatsApp, vouchers, search, and every screen at phone width.
+- `scripts/flow-dry-run.mjs`: the whole booking flow on a running copy: quotation, advance (booking confirmation and receipt), 2nd instalment, Home reminders, convert to Non-GST invoice with the payments carried over, final payment; proforma to GST invoice; revise; decline; Bills month filter, row downloads and the month ZIP. Its clients are named "Dry Run …". It refuses a hosted database.
+- `scripts/extras-test.mjs`: importing from pasted cells and a real Excel file, editing rooms held, what is owed to hotels, using part of an advance, several contacts, WhatsApp, search, and every screen at phone width.
 
 ## Sign in with Zoho
 
