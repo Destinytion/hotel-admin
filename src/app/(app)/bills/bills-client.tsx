@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "@/components/link";
-import { CompanyChip, EmptyState, PageHeader, StatusBadge, cx } from "@/components/ui";
+import { CompanyChip, EmptyState, Input, PageHeader, StatusBadge, cx } from "@/components/ui";
 import { billState } from "@/lib/bill-state";
 import { fmtDateLong, inr } from "@/lib/format";
-import { DownloadSimple } from "@phosphor-icons/react";
+import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
 
 export type BillRow = {
   id: string;
@@ -21,8 +21,15 @@ export type BillRow = {
   billDate: string;
   total: number;
   paid: number;
+  /** Money taken on a quotation or proforma itself. */
+  received: number;
   title: string;
+  clientId: string;
   client: string;
+  /** The team this is for: one client, say a college, can send several. */
+  team: string;
+  /** A quotation's event name. */
+  event: string;
   company: string;
   initials: string;
   color: string;
@@ -43,14 +50,144 @@ const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "Ju
 /** "2026-11" → "November 2026" */
 const monthLabel = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
+/** Lower case, with anything that is not a letter or digit as a space: "DHE/N/26-27/0042" becomes "dhe n 26 27 0042". */
+const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** What a bill is still owed, counting a confirmed booking (money taken on its quotation) too. */
+const stillDue = (r: BillRow) => {
+  if (r.status !== "final") return 0;
+  if (r.isSale) return Math.max(r.total - r.paid, 0);
+  return r.confirmed && !r.converted ? Math.max(r.total - r.received, 0) : 0;
+};
+
+type TeamGroup = { name: string; rows: BillRow[] };
+type CollegeGroup = { id: string; name: string; teams: TeamGroup[]; named: number; count: number; billed: number; due: number };
+
+/** The bills found, client by client, and within a client team by team. */
+function byCollege(rows: BillRow[]): CollegeGroup[] {
+  const colleges = new Map<string, { name: string; teams: Map<string, TeamGroup> }>();
+  for (const r of rows) {
+    let college = colleges.get(r.clientId);
+    if (!college) colleges.set(r.clientId, (college = { name: r.client, teams: new Map() }));
+    // A quotation made before teams were typed is filed under its event.
+    const name = r.team || r.event;
+    const key = words(name);
+    let team = college.teams.get(key);
+    if (!team) college.teams.set(key, (team = { name, rows: [] }));
+    team.rows.push(r);
+  }
+  return [...colleges].map(([id, c]) => {
+    const teams = [...c.teams.values()];
+    const all = teams.flatMap((t) => t.rows);
+    return {
+      id,
+      name: c.name,
+      teams,
+      named: teams.filter((t) => t.name).length,
+      count: all.length,
+      billed: all.filter((r) => r.isSale && r.status === "final").reduce((sum, r) => sum + r.total, 0),
+      due: all.reduce((sum, r) => sum + stillDue(r), 0),
+    };
+  });
+}
+
+/** "10,000 received" on a bill part paid, or on a booking with an advance on it. */
+const receivedNote = (r: BillRow) => {
+  if (r.status !== "final") return "";
+  const got = r.isSale ? (r.paid < r.total ? r.paid : 0) : r.converted ? 0 : r.received;
+  return got > 0 ? `${inr(got)} received` : "";
+};
+
+function DownloadPdf({ row }: { row: BillRow }) {
+  // The PDF in one click, without opening the bill. Drafts have no number yet.
+  if (row.status === "draft") return null;
+  return (
+    <a
+      href={`/api/bills/${row.id}?as=pdf`}
+      download
+      aria-label={`Download ${row.number ?? "bill"} as PDF`}
+      title="Download PDF"
+      className="inline-flex size-8 items-center justify-center rounded-md text-fg-2 transition-colors duration-150 hover:bg-line hover:text-fg"
+    >
+      <DownloadSimple size={16} />
+    </a>
+  );
+}
+
+/** What a search finds: each client once, its teams under it, each team's documents beside its name. */
+function FoundByCollege({ rows }: { rows: BillRow[] }) {
+  return (
+    <div data-found>
+      {byCollege(rows).map((c) => (
+        <section key={c.id} data-college aria-label={c.name}>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-y border-line bg-canvas px-4 py-2 md:px-6">
+            <h2 className="text-body font-semibold text-fg">{c.name}</h2>
+            <p className="text-ui text-fg-3 tabular-nums">
+              {[
+                c.named ? (c.named === 1 ? "1 team" : `${c.named} teams`) : c.count === 1 ? "1 bill" : `${c.count} bills`,
+                c.billed > 0 ? `Billed ${inr(c.billed)}` : "",
+                c.due > 0.004 ? `To collect ${inr(c.due)}` : c.billed > 0 ? "Nothing to collect" : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+          {c.teams.map((t) => (
+            <div key={t.name} data-team className="border-b border-line md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
+              <div className="px-4 pt-3 md:px-6 md:pb-2 md:pt-3.5">
+                <p className={cx("text-body font-medium", t.name ? "text-fg" : "text-fg-3")}>{t.name || "No team name"}</p>
+              </div>
+              <ul className="md:py-1">
+                {t.rows.map((r) => {
+                  const state = billState(r);
+                  const note = receivedNote(r);
+                  return (
+                    <li key={r.id} className="flex items-center gap-3 px-4 py-2 transition-colors duration-150 hover:bg-sunken md:h-10 md:py-0 md:pl-0 md:pr-6">
+                      <div className="min-w-0 flex-1 md:flex md:items-center md:gap-3">
+                        <Link href={hrefFor(r)} className="flex items-center gap-2 text-body font-medium text-fg hover:underline md:w-56 md:shrink-0">
+                          <CompanyChip initials={r.initials} color={r.color} />
+                          <span className="truncate tabular-nums">{r.number ?? "Draft"}</span>
+                        </Link>
+                        <p className="truncate text-ui text-fg-3 md:w-40 md:shrink-0 md:text-body md:text-fg-2">{r.title}</p>
+                        <p className="hidden truncate text-body text-fg-2 tabular-nums md:block md:w-36 md:shrink-0">{fmtDateLong(r.billDate)}</p>
+                        <p className="hidden min-w-0 flex-1 truncate text-ui text-fg-3 tabular-nums md:block">{note}</p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-0.5 md:flex-row md:items-center md:gap-3">
+                        <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                        <p className={cx("text-body font-medium tabular-nums md:w-28 md:text-right", r.status === "cancelled" ? "text-fg-3 line-through" : "text-fg")}>
+                          {inr(r.total)}
+                        </p>
+                        {note ? <p className="text-ui text-fg-3 tabular-nums md:hidden">{note}</p> : null}
+                      </div>
+                      <div className="hidden w-8 shrink-0 md:block">
+                        <DownloadPdf row={r} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export function BillsClient({ rows }: { rows: BillRow[] }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   const [month, setMonth] = useState("");
+  const [query, setQuery] = useState("");
   // The months that have bills, newest first.
   const months = [...new Set(rows.map((r) => r.billDate.slice(0, 7)))].sort().reverse();
-  const visible = rows.filter((r) => (filter === "all" || r.status === filter) && (!month || r.billDate.startsWith(month)));
-  // Drafts have no number yet, so they never go in a download.
-  const downloadable = visible.filter((r) => r.status !== "draft").length;
+  const inView = rows.filter((r) => (filter === "all" || r.status === filter) && (!month || r.billDate.startsWith(month)));
+  // What a search looks through: the number, the client, the team and the event.
+  const searchable = useMemo(() => new Map(rows.map((r) => [r.id, ` ${words([r.number ?? "", r.client, r.team, r.event].join(" "))} `])), [rows]);
+  const asked = words(query);
+  // Every word typed has to be there; "0042" finds DHE/N/26-27/0042, and so does the whole number.
+  const visible = asked ? inView.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : inView;
+  // Drafts have no number yet, so they never go in a download. The ZIP is the whole month, whatever is searched.
+  const downloadable = inView.filter((r) => r.status !== "draft").length;
   const downloadHref =
     month && filter !== "draft"
       ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : ""}`
@@ -82,6 +219,18 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6">
+            <div className="relative w-full sm:w-72">
+              <MagnifyingGlass size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-3" />
+              <Input
+                type="search"
+                data-bill-search
+                aria-label="Search bills"
+                placeholder="Bill number, client or team"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="pl-8"
+              />
+            </div>
             {/* Month: shows that month's bills, and lets them all be downloaded at once. */}
             <label className="flex items-center gap-2 text-ui text-fg-2">
               <span className="sr-only">Month</span>
@@ -132,9 +281,18 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
           </div>
 
           {visible.length === 0 ? (
-            <EmptyState title={month ? `Nothing like this in ${monthLabel(month)}` : "Nothing with this status"}>
-              Pick another month or status above.
-            </EmptyState>
+            asked ? (
+              <EmptyState title={`Nothing found for "${query.trim()}"`}>
+                Try the bill number, the client&apos;s name or the team&apos;s name.
+                {month || filter !== "all" ? " The month and status above also narrow the search." : ""}
+              </EmptyState>
+            ) : (
+              <EmptyState title={month ? `Nothing like this in ${monthLabel(month)}` : "Nothing with this status"}>
+                Pick another month or status above.
+              </EmptyState>
+            )
+          ) : asked ? (
+            <FoundByCollege rows={visible} />
           ) : (
             <>
               <table className="hidden w-full border-collapse md:table">
@@ -163,7 +321,10 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                             <span className="tabular-nums">{r.number ?? "Draft"}</span>
                           </Link>
                         </td>
-                        <td className="px-3 text-fg-2">{r.client}</td>
+                        <td className="px-3 text-fg-2">
+                          {r.client}
+                          {r.team ? <span className="text-fg-3"> · {r.team}</span> : null}
+                        </td>
                         <td className="px-3 text-fg-2">{r.title}</td>
                         <td className="px-3 text-fg-2 tabular-nums">{fmtDateLong(r.billDate)}</td>
                         <td className="px-3 text-fg-2">{r.madeBy}</td>
@@ -173,19 +334,8 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                         <td className={cx("px-3 text-right font-medium tabular-nums", r.status === "cancelled" ? "text-fg-3 line-through" : "text-fg")}>
                           {inr(r.total)}
                         </td>
-                        {/* The PDF in one click, without opening the bill. Drafts have no number yet. */}
                         <td className="px-6 text-right">
-                          {r.status === "draft" ? null : (
-                            <a
-                              href={`/api/bills/${r.id}?as=pdf`}
-                              download
-                              aria-label={`Download ${r.number ?? "bill"} as PDF`}
-                              title="Download PDF"
-                              className="inline-flex size-8 items-center justify-center rounded-md text-fg-2 transition-colors duration-150 hover:bg-line hover:text-fg"
-                            >
-                              <DownloadSimple size={16} />
-                            </a>
-                          )}
+                          <DownloadPdf row={r} />
                         </td>
                       </tr>
                     );
@@ -201,7 +351,10 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                       <Link href={hrefFor(r)} className="flex items-center gap-3 px-4 py-3">
                         <CompanyChip initials={r.initials} color={r.color} />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-body font-medium text-fg">{r.client}</p>
+                          <p className="truncate text-body font-medium text-fg">
+                            {r.client}
+                            {r.team ? <span className="font-normal text-fg-3"> · {r.team}</span> : null}
+                          </p>
                           <p className="truncate text-ui text-fg-3 tabular-nums">
                             {r.number ?? "Draft"}, {fmtDateLong(r.billDate)}
                           </p>

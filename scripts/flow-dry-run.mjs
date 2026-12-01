@@ -6,7 +6,8 @@
 //   carried over) → final payment → paid.
 //   GST track: proforma → advance → convert to GST invoice.
 //   Also: revise a quotation, mark one as declined, the Bills list with its
-//   month filter, row download and the month ZIP.
+//   month filter, row download and the month ZIP, and one college with
+//   several teams found by searching the Bills list.
 //
 // Everything it makes is for clients named "Dry Run ...", so it is easy to
 // find and remove. Run it against a laptop or test database, never the live one:
@@ -61,12 +62,13 @@ async function lastLine() {
 }
 
 /** Fills in a new document on the Invoice Generator and issues it; returns its id. */
-async function makeDocument({ layout, client, phone, event, total: wantRooms = 10, schedule }) {
+async function makeDocument({ layout, client, phone, event, team, total: wantRooms = 10, schedule }) {
   await me.goto(layout === "quotation" ? "/bill-generator?format=quotation" : "/bill-generator");
   if (layout !== "quotation") await me.setValue("#format", FMT[layout]);
   await me.setValue("#client", client);
   await me.setValue("#bt-phone", phone);
   if (event) await me.setValue("#d-event", event);
+  if (team) await me.setValue("#d-ref", team);
   await me.setValue("#d-hotel", "Hotel RS Inn, Indore");
   await me.setValue("#d-in", addDays(today, 20));
   await me.setValue("#d-out", addDays(today, 23));
@@ -329,6 +331,64 @@ try {
   await me.goto("/payments");
   record("Payments page lists the receipts", (await me.eval("document.body.innerText")).includes("Dry Run"));
   await me.shot("dry-run-bills", true);
+
+  // ======================================================================
+  section("14. One college, several teams: searching the Bills list");
+  const COLLEGE = `Dry Run College ${RUN}`;
+  const search = async (typed) => {
+    await me.setValue("[data-bill-search]", typed);
+    await new Promise((r) => setTimeout(r, 400));
+  };
+  const found = async () =>
+    (await me.eval("[...document.querySelectorAll('[data-found] [data-college]')].map((c) => ({ head: c.querySelector('h2').parentElement.innerText, teams: [...c.querySelectorAll('[data-team]')].map((t) => t.querySelector('p').innerText + ': ' + t.querySelectorAll('li').length) }))")).map((c) => ({ ...c, head: c.head.split(/\s+/).join(" ") }));
+  // Team Pegasus: a quotation with an advance on it.
+  const pegId = await makeDocument({ layout: "quotation", client: COLLEGE, phone: "98111 22334", event: "Baja 2027", team: "Team Pegasus" });
+  await pay({ amount: 5000, ref: `UTR-PEG-${RUN}` });
+  text = await docText(pegId);
+  record("the team's name prints above the college on its document", text.includes("Team Pegasus") && text.includes(COLLEGE));
+  // Team Meckartans: an invoice, for the same college.
+  const meckId = await makeDocument({ layout: "non-gst", client: COLLEGE, phone: "98111 22334", team: "Team Meckartans" });
+  // Starting a third document for the college: the teams it already has are offered.
+  await me.goto("/bill-generator");
+  await me.setValue("#format", FMT.proforma);
+  await me.setValue("#client", COLLEGE.toLowerCase());
+  record(
+    "the team box offers the college's teams, so one team is not typed two ways",
+    await me.waitFor("['Team Pegasus', 'Team Meckartans'].every((t) => [...document.querySelectorAll('#team-names option')].some((o) => o.value === t))"),
+    await me.eval("[...document.querySelectorAll('#team-names option')].map((o) => o.value).join(', ')"),
+  );
+  const alphaId = await makeDocument({ layout: "proforma", client: COLLEGE, phone: "98111 22334", team: "Team Alpha" });
+  const college = await one("select count(*)::int as clients from clients where name = $1", [COLLEGE]);
+  record("the three documents are for one client, not three", college.clients === 1, `${college.clients} client(s)`);
+  const peg = await one("select number, total::float8 as total from bills where id = $1", [pegId]);
+  const meck = await one("select number, total::float8 as total from bills where id = $1", [meckId]);
+
+  await me.goto("/bills");
+  await me.ready("[data-bill-search]");
+  await search(COLLEGE);
+  let got = await found();
+  record(
+    "searching the college shows it once, with its three teams under it",
+    got.length === 1 && got[0].teams.length === 3 && ["Team Alpha: 1", "Team Meckartans: 1", "Team Pegasus: 1"].every((t) => got[0].teams.includes(t)),
+    JSON.stringify(got),
+  );
+  // The invoice in full, and the confirmed booking less its advance; the proforma is not owed yet.
+  const due = meck.total + peg.total - 5000;
+  record("its heading says 3 teams, what is billed and what is to collect", got[0]?.head.includes("3 teams") && got[0]?.head.includes(`Billed ${inr(meck.total)}`) && got[0]?.head.includes(`To collect ${inr(due)}`), got[0]?.head);
+  record("the booking with an advance says how much was received", (await me.eval("document.querySelector('[data-found]').innerText")).includes("₹5,000 received"));
+  await me.shot("dry-run-search-college", true);
+  await search("meckartans");
+  got = await found();
+  record("searching a team's name shows only that team, under its college", got.length === 1 && got[0].teams.join() === "Team Meckartans: 1" && got[0].head.includes(COLLEGE), JSON.stringify(got));
+  await search(peg.number);
+  record("searching a bill number finds that bill", (await me.eval("[...document.querySelectorAll('[data-found] li a[href^=\"/bills/\"]')].map((a) => a.getAttribute('href')).join()")) === `/bills/${pegId}`, peg.number);
+  await search(peg.number.split("/").pop() + " pegasus");
+  record("so do its last digits with the team's name", (await me.eval("document.querySelectorAll('[data-found] li').length")) === 1);
+  await search("no such team zzqx");
+  record("a search that finds nothing says so", await me.sees("Nothing found for"));
+  await search("");
+  record("clearing the search brings the full list back", await me.waitFor("!document.querySelector('[data-found]') && document.querySelectorAll('a[title=\"Download PDF\"]').length >= 5"));
+  void alphaId;
 } catch (error) {
   record("the run finished without an error", false, error.message);
 } finally {

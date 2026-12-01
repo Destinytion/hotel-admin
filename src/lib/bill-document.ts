@@ -162,9 +162,17 @@ const FORMAT_FIELDS: Record<Layout, FormatField[]> = {
   gst: ["bookingRef", "placeOfSupply", "clientGstin", "hotelName", "checkIn", "checkOut", "tax", "discount"],
   // GST is on the Non-GST bill too, at the user's request: a GST line prints only when a rate is given.
   "non-gst": ["bookingRef", "placeOfSupply", "hotelName", "checkIn", "checkOut", "members", "tax", "discount"],
-  proforma: ["clientGstin", "hotelName", "hotelAddress", "checkIn", "checkOut", "members", "tax", "discount", "notes"],
-  quotation: ["eventName", "hotelName", "checkIn", "checkOut", "members", "tax", "discount", "notes", "schedule", "signatory"],
+  proforma: ["bookingRef", "clientGstin", "hotelName", "hotelAddress", "checkIn", "checkOut", "members", "tax", "discount", "notes"],
+  quotation: ["bookingRef", "eventName", "hotelName", "checkIn", "checkOut", "members", "tax", "discount", "notes", "schedule", "signatory"],
 };
+
+/*
+  The team: one college (the client) often sends several teams, each with its
+  own documents. The team's name is typed as the booking reference on every
+  format, so a college's bills can be listed team by team. The GST bill prints
+  it as "Booking Ref"; the others print it above the client's name.
+*/
+export const teamAboveClient = (layout: Layout, details: BookingDetails) => layout !== "gst" && Boolean(details.bookingRef.trim());
 
 /** Whether a format has this field. */
 export const hasField = (layout: Layout, field: FormatField) => FORMAT_FIELDS[layout].includes(field);

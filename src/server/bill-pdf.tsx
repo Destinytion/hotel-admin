@@ -17,6 +17,7 @@ import {
   splitDescription,
   totalRows,
   type BillDoc,
+  teamAboveClient,
 } from "@/lib/bill-document";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
@@ -133,8 +134,8 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
             <Text style={[s.label, { color: accent, fontWeight: 600, marginBottom: 2 }]}>{words.to}</Text>
             {client ? (
               <>
-                {layout === "non-gst" && details.bookingRef ? <Text style={s.strong}>{details.bookingRef}</Text> : null}
-                <Text style={layout === "non-gst" && details.bookingRef ? {} : s.strong}>{client.name}</Text>
+                {teamAboveClient(layout, details) ? <Text style={s.strong}>{details.bookingRef}</Text> : null}
+                <Text style={teamAboveClient(layout, details) ? {} : s.strong}>{client.name}</Text>
                 {client.address ? <Text style={s.muted}>{client.address}</Text> : null}
                 {showsClientGstin(doc) && client.registration ? <Text style={s.muted}>{gstinLine(client.registration)}</Text> : null}
               </>

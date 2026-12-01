@@ -20,8 +20,12 @@ async function BillsContent() {
     bill_date: string;
     total: number;
     paid: number;
+    received: number;
     title: string;
+    client_id: string;
     client: string;
+    team: string;
+    event: string;
     company: string;
     initials: string;
     color: string;
@@ -34,7 +38,12 @@ async function BillsContent() {
       b.bill_date::text as bill_date,
       b.total::float8 as total,
       coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid,
-      f.title, c.name as client, co.name as company, co.initials, co.color,
+      -- Money taken on a quotation or proforma itself, before there is an invoice.
+      coalesce((select sum(q.amount) from payments q where q.for_bill_id = b.id and q.status = 'active'), 0)::float8 as received,
+      f.title, c.id as client_id, c.name as client, co.name as company, co.initials, co.color,
+      -- The team (one client, say a college, can send several) and the event, to search and group by.
+      btrim(coalesce(b.data->'details'->>'bookingRef', '')) as team,
+      btrim(coalesce(b.data->'details'->>'eventName', '')) as event,
       coalesce(u.name, '') as made_by
     from bills b
     left join users u on u.id = b.created_by
@@ -56,8 +65,12 @@ async function BillsContent() {
     billDate: r.bill_date,
     total: r.total,
     paid: r.paid,
+    received: r.received,
     title: r.title,
+    clientId: r.client_id,
     client: r.client,
+    team: r.team,
+    event: r.event,
     company: r.company,
     initials: r.initials,
     color: r.color,

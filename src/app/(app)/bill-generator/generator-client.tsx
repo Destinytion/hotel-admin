@@ -54,6 +54,8 @@ export type Options = {
     formats: { id: string; name: string; title: string; hasTaxLine: boolean; countsAsSale: boolean; layout: Layout }[];
   }[];
   clients: { id: string; name: string; address: string; registration: string; contact: string; phone: string }[];
+  /** The team names already used on each client's bills, by client id. */
+  teams: Record<string, string[]>;
   rooms: { id: string; label: string; room: string; hotel: string; city: string }[];
   services: { id: string; name: string; details: string; rate: number }[];
   /** Whoever is signed in: a new quotation is signed in their name. */
@@ -770,10 +772,22 @@ function GeneratorForm({
                     <Input id="d-event" value={details.eventName} placeholder="What the enquiry is for" onChange={(e) => setDetail({ eventName: e.target.value })} />
                   </Field>
                 ) : null}
-                {/* Only on the formats that print them (GST and Non-GST bills), so nothing is typed that never appears. */}
+                {/* The team: a college sends several, and its bills are listed team by team. Names this client already has are offered, so one team is not typed two ways. */}
                 {has("bookingRef") ? (
-                  <Field label={layout === "non-gst" ? "Team name" : "Booking reference"} htmlFor="d-ref">
-                    <Input id="d-ref" value={details.bookingRef} placeholder={layout === "non-gst" ? "Team or person" : "Booking reference"} onChange={(e) => setDetail({ bookingRef: e.target.value })} />
+                  <Field label="Team name" htmlFor="d-ref">
+                    <Input
+                      id="d-ref"
+                      list="team-names"
+                      autoComplete="off"
+                      value={details.bookingRef}
+                      placeholder={layout === "gst" ? "Team, or a booking reference" : "Team or person"}
+                      onChange={(e) => setDetail({ bookingRef: e.target.value })}
+                    />
+                    <datalist id="team-names">
+                      {(matched ? (options.teams[matched.id] ?? []) : []).map((t) => (
+                        <option key={t} value={t} />
+                      ))}
+                    </datalist>
                   </Field>
                 ) : null}
                 {has("placeOfSupply") ? (

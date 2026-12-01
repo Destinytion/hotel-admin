@@ -23,7 +23,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
   const me = await requireUser();
   const params = await searchParams;
 
-  const [companies, formats, clients, rooms, services] = await Promise.all([
+  const [companies, formats, clients, rooms, services, teamRows] = await Promise.all([
     db.select().from(schema.companies).where(eq(schema.companies.active, true)).orderBy(asc(schema.companies.name)),
     db
       .select()
@@ -58,7 +58,18 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
       .innerJoin(schema.hotels, eq(schema.hotels.id, schema.roomTypes.hotelId))
       .orderBy(asc(schema.hotels.name), asc(schema.roomTypes.name)),
     db.select().from(schema.services).orderBy(asc(sql`lower(${schema.services.name})`)),
+    // The team names each client already has, so the same team is picked, not typed again another way.
+    db.execute<{ client_id: string; team: string }>(sql`
+      select b.client_id, btrim(b.data->'details'->>'bookingRef') as team, max(b.created_at) as latest
+      from bills b
+      where btrim(coalesce(b.data->'details'->>'bookingRef', '')) <> ''
+      group by 1, 2
+      order by latest desc
+      limit 2000
+    `),
   ]);
+  const teams: Record<string, string[]> = {};
+  for (const row of teamRows.rows) (teams[row.client_id] ??= []).push(row.team);
 
   if (companies.length === 0) {
     return (
@@ -107,6 +118,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
         })),
     })),
     clients: clients.rows,
+    teams,
     rooms: rooms.map((r) => ({
       id: r.id,
       label: [r.name, r.hotel, r.city].filter(Boolean).join(", "),

@@ -17,6 +17,7 @@ import {
   splitDescription,
   totalRows,
   type BillDoc,
+  teamAboveClient,
 } from "@/lib/bill-document";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
@@ -79,8 +80,8 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   const half = CONTENT / 2;
   const toLines = client
     ? [
-        ...(layout === "non-gst" && details.bookingRef ? [para(details.bookingRef, { bold: true })] : []),
-        para(client.name, { bold: !(layout === "non-gst" && details.bookingRef) }),
+        ...(teamAboveClient(layout, details) ? [para(details.bookingRef, { bold: true })] : []),
+        para(client.name, { bold: !(teamAboveClient(layout, details)) }),
         ...(client.address ? [para(client.address, { color: MUTED })] : []),
         ...(showsClientGstin(doc) && client.registration ? [para(gstinLine(client.registration), { color: MUTED })] : []),
       ]

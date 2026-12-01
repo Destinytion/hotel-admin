@@ -19,6 +19,7 @@ import {
   splitDescription,
   totalRows,
   type BillDoc,
+  teamAboveClient,
 } from "@/lib/bill-document";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
@@ -128,8 +129,8 @@ export function BillPaper({ data }: { data: PaperData }) {
           </p>
           {client ? (
             <>
-              {layout === "non-gst" && details.bookingRef ? <p className="font-semibold">{details.bookingRef}</p> : null}
-              <p className={layout === "non-gst" && details.bookingRef ? "" : "font-semibold"}>{client.name}</p>
+              {teamAboveClient(layout, details) ? <p className="font-semibold">{details.bookingRef}</p> : null}
+              <p className={teamAboveClient(layout, details) ? "" : "font-semibold"}>{client.name}</p>
               {client.address ? <p className="whitespace-pre-line text-paper-muted">{client.address}</p> : null}
               {showsClientGstin(data) && client.registration ? (
                 <p className="text-paper-muted">{gstinLine(client.registration)}</p>
