@@ -4,12 +4,28 @@ import { refresh } from "next/cache";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
-import { addDays, fiscalYear, fmtDate, inr, isISODate, round2 } from "@/lib/format";
+import { addDays, fiscalYear, inr, isISODate, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { conflict, logActivity, userName } from "@/server/activity";
-import { useDocumentPayments } from "@/server/bookings";
-import { nights, summariseStay, type StayAvailability } from "@/server/availability";
-import { asLayout, billTotals, emptyDetails, guessClientType, hasField, type BookingDetails, type DocClient, type ScheduleRow } from "@/lib/bill-document";
+import { madeFrom, ownHolds, useDocumentPayments } from "@/server/bookings";
+import { assertRoomsLeft, nights, summariseStay, type StayAvailability } from "@/server/availability";
+import { advanceLeft, billOutstanding } from "@/server/receipts";
+import {
+  GSTIN_HELP,
+  PHONE_HELP,
+  asLayout,
+  billTotals,
+  cleanMembers,
+  cleanRegistration,
+  emptyDetails,
+  gstinOptional,
+  guessClientType,
+  hasField,
+  validPhone,
+  type BookingDetails,
+  type DocClient,
+  type ScheduleRow,
+} from "@/lib/bill-document";
 
 export type BillLineInput = {
   kind: "room" | "other";
@@ -74,18 +90,23 @@ function cleanDetails(input: BookingDetails | undefined): BookingDetails {
     if (out[key] && !isISODate(out[key])) throw new UserError("Pick valid dates in the booking details.");
   }
   if (out.checkIn && out.checkOut && out.checkOut <= out.checkIn) {
-    throw new UserError("The check-out date must be after the check-in date.");
+    throw new UserError("Check-out must be after check-in.");
   }
+  const members = cleanMembers(out.members);
+  if (members === null) throw new UserError("Members must be a whole number, 1 or more.");
+  out.members = members;
   return out;
 }
 
-export async function checkAvailability(roomTypeId: string, checkIn: string, stayNights: number) {
+export async function checkAvailability(roomTypeId: string, checkIn: string, stayNights: number, draftId?: string) {
   return run(async (): Promise<StayAvailability> => {
     await requireUser();
     if (!isUuid(roomTypeId) || !isISODate(checkIn) || !Number.isInteger(stayNights) || stayNights < 1 || stayNights > 365) {
       throw new UserError("Pick a room, a check-in date and the number of nights.");
     }
-    return summariseStay(await nights(db, checkIn, addDays(checkIn, stayNights - 1), roomTypeId));
+    return summariseStay(
+      await nights(db, checkIn, addDays(checkIn, stayNights - 1), roomTypeId, await ownHolds(db, draftId)),
+    );
   });
 }
 
@@ -104,6 +125,7 @@ export async function saveBill(input: BillInput, finalise: boolean) {
       phone: text(String(input.billTo?.phone ?? ""), 40),
     };
     if (!billTo.name) throw new UserError("Type who the bill is to.");
+    if (!validPhone(billTo.phone)) throw new UserError(PHONE_HELP);
     if (!isISODate(input.billDate)) throw new UserError("Pick the bill date.");
     if (input.id && !isUuid(input.id)) throw new UserError("That bill could not be found.");
     if (!Array.isArray(input.lines) || input.lines.length === 0) {
@@ -142,9 +164,11 @@ export async function saveBill(input: BillInput, finalise: boolean) {
 
     const lines = input.lines.map((line, index) => {
       const quantity = Number(line.quantity);
-      const rate = Number(line.rate);
+      // Rounded to paise first, so the rate printed times the quantity is the amount printed.
+      const rate = round2(Number(line.rate));
       const where = `Item ${index + 1}`;
       if (!Number.isFinite(rate) || rate < 0) throw new UserError(`${where}: enter a rate.`);
+      if (rate > 10_000_000) throw new UserError(`${where}: the rate of ${inr(rate)} is too large. Check it.`);
       if (line.kind === "room") {
         // A room from inventory is named by the inventory; what was typed for it is its sharing and meals, on the next line.
         const typed = text(line.description, 500);
@@ -177,6 +201,7 @@ export async function saveBill(input: BillInput, finalise: boolean) {
       const description = text(line.description, 1000);
       if (!description) throw new UserError(`${where}: describe what this item is.`);
       if (!Number.isFinite(quantity) || quantity <= 0) throw new UserError(`${where}: enter a quantity.`);
+      if (quantity > 100_000) throw new UserError(`${where}: the quantity is too large. Check it.`);
       // Days, for things charged per day such as meals or a car. 1 otherwise.
       const days = line.nights === undefined || line.nights === null ? 1 : Number(line.nights);
       if (!Number.isInteger(days) || days < 1 || days > 365) {
@@ -196,6 +221,13 @@ export async function saveBill(input: BillInput, finalise: boolean) {
     });
 
     const layout = asLayout(format.layout);
+    // The GSTIN is checked only where this format shows it, so a client's old details cannot block a quotation.
+    const gstinShown = hasField(layout, "clientGstin") || (gstinOptional(layout) && Boolean(input.showGstin));
+    if (gstinShown && billTo.registration) {
+      const gstin = cleanRegistration(billTo.registration);
+      if (gstin === null) throw new UserError(`"${billTo.registration}" ${GSTIN_HELP}`);
+      billTo.registration = gstin;
+    }
     const taxPercent = format.hasTaxLine ? Number(input.taxPercent) : 0;
     if (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100) {
       throw new UserError("The tax % must be between 0 and 100.");
@@ -211,6 +243,18 @@ export async function saveBill(input: BillInput, finalise: boolean) {
     if (total < 0) throw new UserError("The discount is more than the bill.");
     const details = cleanDetails(input.details);
     const schedule = hasField(layout, "schedule") ? cleanSchedule(input.schedule) : [];
+    if (finalise) {
+      const scheduled = round2(schedule.reduce((sum, r) => sum + r.amount, 0));
+      if (scheduled > total + 0.004) {
+        throw new UserError(
+          `Instalments (${inr(scheduled)}) are more than the total (${inr(total)}).`,
+        );
+      }
+      // A GST bill is a tax invoice: it must say where the stay is.
+      if (layout === "gst" && !details.placeOfSupply) {
+        throw new UserError("Pick the city.");
+      }
+    }
 
     const saved = await db.transaction(async (tx) => {
       // The client: the saved one picked on screen, else a saved one of that
@@ -275,6 +319,8 @@ export async function saveBill(input: BillInput, finalise: boolean) {
       let number: string | null = null;
       // The quotation or proforma this one revises, if it was started with "Revise".
       let revises: string | null = null;
+      // The bill this one replaces, if it was started with "Make ... from this" on an issued bill.
+      let replaces: string | null = null;
       if (billId) {
         const [existing] = await tx
           .select({
@@ -295,13 +341,14 @@ export async function saveBill(input: BillInput, finalise: boolean) {
         }
         // Only saves if nobody else has saved since this draft was opened.
         if (existing.version !== Number(input.version)) throw await conflict(tx, "draft", existing);
-        const was = (existing.data ?? {}) as { revises?: unknown };
+        const was = (existing.data ?? {}) as { revises?: unknown; replaces?: unknown };
         revises = typeof was.revises === "string" && isUuid(was.revises) ? was.revises : null;
+        replaces = typeof was.replaces === "string" && isUuid(was.replaces) ? was.replaces : null;
         await tx
           .update(schema.bills)
           .set({
             ...header,
-            data: { ...header.data, ...(revises ? { revises } : {}) },
+            data: { ...header.data, ...(revises ? { revises } : {}), ...(replaces ? { replaces } : {}) },
             version: existing.version + 1,
             updatedBy: user.id,
           })
@@ -331,41 +378,44 @@ export async function saveBill(input: BillInput, finalise: boolean) {
       );
 
       if (finalise) {
-        // 1. A sale must fit in the rooms that are left. Each room type is
-        //    locked first so two people cannot sell the same last room.
-        if (format.countsAsSale) {
-          const wanted = new Map<string, Map<string, number>>();
-          for (const l of lines) {
-            // Only rooms from your stock are checked; typed rooms and services are not.
-            if (l.kind !== "room" || !l.roomTypeId) continue;
-            const perNight = wanted.get(l.roomTypeId) ?? new Map<string, number>();
-            for (let i = 0; i < l.nights; i++) {
-              const night = addDays(l.checkIn, i);
-              perNight.set(night, (perNight.get(night) ?? 0) + l.quantity);
-            }
-            wanted.set(l.roomTypeId, perNight);
+        const [me] = await tx.select({ sourceBillId: schema.bills.sourceBillId }).from(schema.bills).where(eq(schema.bills.id, billId));
+        let sourceBillId = me?.sourceBillId ?? null;
+
+        // 0. A bill that replaces another (the client wants a GST bill instead of
+        //    the Non-GST one, say): the old bill is cancelled here, so one booking
+        //    never has two live bills. Its rooms and the advances used on it are
+        //    free again for this one, which takes its place.
+        let replaced: { id: string; number: string | null } | null = null;
+        let freedUses: (typeof schema.advanceUses.$inferSelect)[] = [];
+        if (replaces && format.countsAsSale) {
+          const [old] = await tx.select().from(schema.bills).where(eq(schema.bills.id, replaces)).for("update");
+          if (old && old.status === "final" && old.isSale && old.companyId === company.id) {
+            await tx
+              .update(schema.bills)
+              .set({ status: "cancelled", cancelledAt: new Date(), updatedBy: user.id })
+              .where(eq(schema.bills.id, old.id));
+            freedUses = await tx.delete(schema.advanceUses).where(eq(schema.advanceUses.billId, old.id)).returning();
+            sourceBillId = old.sourceBillId;
+            await tx.update(schema.bills).set({ sourceBillId }).where(eq(schema.bills.id, billId));
+            replaced = { id: old.id, number: old.number };
           }
-          for (const roomTypeId of [...wanted.keys()].sort()) {
-            // Without this lock, four people selling at the same instant sold 8 of 5
-            // rooms in testing. scripts/multi-user-test.mjs checks it stays in place.
-            await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${roomTypeId}))`);
-            const perNight = wanted.get(roomTypeId)!;
-            const dates = [...perNight.keys()].sort();
-            const rows = await nights(tx, dates[0], dates[dates.length - 1], roomTypeId);
-            const label = roomLabel.get(roomTypeId);
-            for (const night of dates) {
-              const row = rows.find((r) => r.night === night);
-              const on = fmtDate(night);
-              if (!row || row.held === 0) throw new UserError(`No rooms are held for ${label} on ${on}.`);
-              if (row.stopped) throw new UserError(`${label} is on stop sale on ${on}.`);
-              const left = row.held - row.sold;
-              if (perNight.get(night)! > left) {
-                throw new UserError(
-                  left <= 0 ? `${label} is sold out on ${on}.` : `Only ${left} left for ${label} on ${on}.`,
-                );
-              }
-            }
-          }
+        }
+
+        // 1. The rooms must fit in what is left: for a sale, and for a proforma
+        //    made from a booking the client has already paid on. The booking it
+        //    was made from holds these same rooms, so that one is not counted.
+        const chain = await madeFrom(tx, sourceBillId);
+        const chainPaid = chain.length
+          ? (
+              await tx
+                .select({ id: schema.payments.id })
+                .from(schema.payments)
+                .where(and(inArray(schema.payments.forBillId, chain), eq(schema.payments.status, "active")))
+                .limit(1)
+            ).length > 0
+          : false;
+        if (format.countsAsSale || chainPaid) {
+          await assertRoomsLeft(tx, lines, (id) => roomLabel.get(id) ?? "this room", chain);
         }
 
         // 2. The next number in this company and format's series for the year.
@@ -407,17 +457,60 @@ export async function saveBill(input: BillInput, finalise: boolean) {
 
         // 4. An invoice made from a quotation or proforma takes over the payments received on it.
         if (format.countsAsSale) {
-          const [me] = await tx.select({ sourceBillId: schema.bills.sourceBillId }).from(schema.bills).where(eq(schema.bills.id, billId));
+          // Advances that were used on the bill this one replaces are used here instead, as far as they fit.
+          for (const use of freedUses) {
+            const [advance] = await tx.select().from(schema.payments).where(eq(schema.payments.id, use.advanceId)).for("update");
+            if (!advance || advance.status !== "active") continue;
+            const outstanding = await billOutstanding(tx, { id: billId, total: total.toFixed(2) });
+            const amount = round2(Math.min(Number(use.amount), outstanding, await advanceLeft(tx, advance)));
+            if (amount <= 0.004) continue;
+            await tx.insert(schema.advanceUses).values({
+              advanceId: advance.id,
+              billId,
+              amount: amount.toFixed(2),
+              usedOn: todayISO(),
+              createdBy: user.id,
+            });
+          }
           await useDocumentPayments(
             tx,
-            { id: billId, number, total: total.toFixed(2), companyId: company.id, clientId: client.id, sourceBillId: me?.sourceBillId ?? null },
+            { id: billId, number, total: total.toFixed(2), companyId: company.id, clientId: client.id, sourceBillId },
             user.id,
           );
         }
 
+        // 4b. Payments made on the bill this one replaces move here, oldest first, as far
+        //     as they fit. Anything over stays on the old bill as the client's credit.
+        if (replaced) {
+          const moving = await tx
+            .select()
+            .from(schema.payments)
+            .where(and(eq(schema.payments.billId, replaced.id), eq(schema.payments.status, "active")))
+            .orderBy(schema.payments.paidOn, schema.payments.createdAt)
+            .for("update");
+          let moved = 0;
+          for (const payment of moving) {
+            const outstanding = await billOutstanding(tx, { id: billId, total: total.toFixed(2) });
+            if (Number(payment.amount) > outstanding + 0.004) continue;
+            await tx.update(schema.payments).set({ billId }).where(eq(schema.payments.id, payment.id));
+            moved = round2(moved + Number(payment.amount));
+          }
+          await tx
+            .update(schema.bills)
+            .set({ data: sql`${schema.bills.data} || ${JSON.stringify({ replacedBy: number })}::jsonb` })
+            .where(eq(schema.bills.id, replaced.id));
+          await logActivity(tx, {
+            userId: user.id,
+            action: "replaced",
+            entity: "bill",
+            entityId: replaced.id,
+            summary: `${replaced.number} with ${number}` + (moved > 0 ? `, moving ${inr(moved)} of payments to it` : ""),
+          });
+        }
+
         // 5. A revision replaces the quotation or proforma it was made from: that one is marked "Revised".
         if (revises) {
-          const replaced = await tx
+          const revised = await tx
             .update(schema.bills)
             .set({
               status: "cancelled",
@@ -427,13 +520,13 @@ export async function saveBill(input: BillInput, finalise: boolean) {
             })
             .where(and(eq(schema.bills.id, revises), eq(schema.bills.status, "final"), eq(schema.bills.isSale, false)))
             .returning({ number: schema.bills.number });
-          if (replaced.length) {
+          if (revised.length) {
             await logActivity(tx, {
               userId: user.id,
               action: "replaced",
               entity: "bill",
               entityId: revises,
-              summary: `${replaced[0].number} with the revised ${number}`,
+              summary: `${revised[0].number} with the revised ${number}`,
             });
           }
         }

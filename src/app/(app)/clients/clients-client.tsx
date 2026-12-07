@@ -48,6 +48,8 @@ export type ClientRow = {
   /** Every contact person, main one first. */
   contacts: { id: string; name: string; role: string; phone: string; email: string }[];
   outstanding: number;
+  /** False once the client has a bill or a payment: it then stays on record. */
+  canDelete: boolean;
   lastActivity: string;
   /** Goes up on every save; used to notice someone else's change. */
   version: number;
@@ -549,9 +551,13 @@ function ClientPanel({
             </>
           ) : (
             <>
-              <Button variant="ghost" onClick={() => setConfirmDelete(true)} className="mr-auto">
-                Delete
-              </Button>
+              {client.canDelete ? (
+                <Button variant="ghost" onClick={() => setConfirmDelete(true)} className="mr-auto">
+                  Delete
+                </Button>
+              ) : (
+                <span className="mr-auto" />
+              )}
               <Button onClick={onEdit}>Edit</Button>
               <Link
                 href={`/payments?advance=${client.id}`}

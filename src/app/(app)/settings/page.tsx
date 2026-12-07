@@ -69,7 +69,7 @@ async function SettingsContent() {
 export default function SettingsPage() {
   return (
     <>
-      <PageHeader title="Settings" description="The companies you bill from, the services you sell, and who can sign in." />
+      <PageHeader title="Settings" description="Companies, services and logins." />
       <Suspense fallback={<ListSkeleton rows={3} />}>
         <SettingsContent />
       </Suspense>

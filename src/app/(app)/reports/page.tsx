@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { reportParams, type SearchParams } from "@/lib/report-params";
+import { holdsRooms } from "@/server/availability";
+import { inventoryScreen } from "@/lib/features";
 import { ListSkeleton, PageHeader } from "@/components/ui";
 import { ReportFilters } from "@/components/report-filters";
 import { ReportsClient, type ReportData } from "./reports-client";
@@ -23,9 +25,10 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
   const soldBySelected = companyId ? sql`bl.company_id = ${companyId}` : sql`true`;
 
   const [byMonth, byClient, byCompany, cancelled, outstanding, inventory] = await Promise.all([
-    db.execute<{ month: string; bills: number; subtotal: number; tax: number; total: number }>(sql`
+    db.execute<{ month: string; bills: number; subtotal: number; tax: number; discount: number; total: number }>(sql`
       select to_char(b.bill_date, 'YYYY-MM') as month, count(*)::int as bills,
-        sum(b.subtotal)::float8 as subtotal, sum(b.tax_total)::float8 as tax, sum(b.total)::float8 as total
+        sum(b.subtotal)::float8 as subtotal, sum(b.tax_total)::float8 as tax,
+        sum(b.subtotal + b.tax_total - b.total)::float8 as discount, sum(b.total)::float8 as total
       from bills b
       where b.status = 'final' and b.is_sale and b.bill_date between ${from}::date and ${to}::date ${billCompany}
       group by 1 order by 1
@@ -39,9 +42,9 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
       group by c.id, c.name
       order by sum(b.total) desc, lower(c.name)
     `),
-    db.execute<{ id: string; name: string; bills: number; subtotal: number; tax: number; total: number }>(sql`
+    db.execute<{ id: string; name: string; bills: number; subtotal: number; tax: number; discount: number; total: number }>(sql`
       select co.id, co.name, count(*)::int as bills, sum(b.subtotal)::float8 as subtotal,
-        sum(b.tax_total)::float8 as tax, sum(b.total)::float8 as total
+        sum(b.tax_total)::float8 as tax, sum(b.subtotal + b.tax_total - b.total)::float8 as discount, sum(b.total)::float8 as total
       from bills b
       join companies co on co.id = b.company_id
       where b.status = 'final' and b.is_sale and b.bill_date between ${from}::date and ${to}::date ${billCompany}
@@ -147,7 +150,7 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
         from nights n
         join bill_lines l on l.room_type_id = n.rt_id and l.kind = 'room'
           and n.night >= l.check_in and n.night < l.check_in + l.nights
-        join bills bl on bl.id = l.bill_id and bl.status = 'final' and bl.is_sale
+        join bills bl on bl.id = l.bill_id and ${holdsRooms(sql.raw("bl"))}
         group by n.rt_id, n.night
       ),
       per_room as (
@@ -214,6 +217,7 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
         companyName={companyName}
         rangeSlug={`${range.from}-to-${range.to}${companySlug}`}
         companySlug={companySlug}
+        inventory={inventoryScreen()}
       />
     </>
   );
@@ -222,7 +226,7 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
 export default function ReportsPage({ searchParams }: { searchParams: SearchParams }) {
   return (
     <>
-      <PageHeader title="Reports" description="Sales, what clients owe, and how much of your inventory sold." />
+      <PageHeader title="Reports" description="Sales and dues." />
       <Suspense fallback={<ListSkeleton rows={6} />}>
         <ReportsContent searchParams={searchParams} />
       </Suspense>

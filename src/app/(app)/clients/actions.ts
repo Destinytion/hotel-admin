@@ -6,6 +6,7 @@ import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { inr, isISODate, toISODate } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
+import { GSTIN_HELP, cleanRegistration, validPhone } from "@/lib/bill-document";
 import { conflict, logActivity, userName } from "@/server/activity";
 
 const TYPES = ["company", "agent", "individual"] as const;
@@ -70,11 +71,13 @@ export async function saveClient(input: ClientInput) {
       throw new UserError("A client can have up to 20 contact people.");
     }
     const tags = [...new Set(text(input.tags, 400).split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 12);
+    const registration = cleanRegistration(text(input.registration, 200));
+    if (registration === null) throw new UserError(`"${text(input.registration, 200)}" ${GSTIN_HELP}`);
     const client = {
       name,
       type: input.type,
       address: text(input.address),
-      registration: text(input.registration, 200),
+      registration,
       tags,
     };
     // Blank rows are dropped; the first contact left is the main one.
@@ -91,6 +94,7 @@ export async function saveClient(input: ClientInput) {
       if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) {
         throw new UserError(`The email address ${c.email} does not look right.`);
       }
+      if (!validPhone(c.phone)) throw new UserError(`Check the phone number "${c.phone}".`);
     }
     const phones = contacts.map((c) => digits(c.phone)).filter((d) => d.length >= 8);
     const emails = contacts.map((c) => c.email).filter(Boolean);
@@ -103,6 +107,14 @@ export async function saveClient(input: ClientInput) {
       // One client save at a time, so two people cannot enter the same
       // phone number at the same instant and both pass the check below.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('client-save'))`);
+
+      // Bills find their client by name, so two clients cannot share one.
+      const [sameName] = await tx
+        .select({ id: schema.clients.id })
+        .from(schema.clients)
+        .where(and(sql`lower(trim(${schema.clients.name})) = ${name.toLowerCase()}`, input.id ? ne(schema.clients.id, input.id) : undefined))
+        .limit(1);
+      if (sameName) throw new UserError(`A client called ${name} already exists.`);
 
       // Stop the same person being entered twice under two clients.
       if (phones.length || emails.length) {

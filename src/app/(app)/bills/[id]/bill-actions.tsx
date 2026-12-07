@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Button, ErrorText, Field, Input, Select, cx } from "@/components/ui";
 import { Menu, menuItem } from "@/components/menu";
 import { SidePanel } from "@/components/side-panel";
-import { ShareFile, whatsappUrl } from "@/components/share";
+import { ShareFile, receiptMessage, whatsappUrl } from "@/components/share";
 import { DownloadSimple, FileDoc, Printer, ShareNetwork, WhatsappLogo } from "@phosphor-icons/react";
 import { inr } from "@/lib/format";
 import { cancelBill, copyToDraft, recordPayment, reviseDocument } from "../actions";
@@ -28,8 +28,16 @@ export function BillActions({
   canRevise,
   convert,
   instalments,
+  confirmation,
+  client,
+  company,
 }: {
   billId: string;
+  /** A quotation: once paid on, the same document goes to the client as their booking confirmation. */
+  confirmation: boolean;
+  /** Names for the receipt's message. */
+  client: string;
+  company: string;
   /** Quotation: instalments still to be paid, to pick from; picking one fills in its amount. */
   instalments: { label: string; remaining: number }[];
   /** A proforma becomes a GST invoice and a quotation a Non-GST invoice, in one click. */
@@ -64,6 +72,8 @@ export function BillActions({
   const [instalment, setInstalment] = useState(instalments[0]?.label ?? "");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  // The payment just saved: the panel then offers to send its receipt (and the booking confirmation).
+  const [saved, setSaved] = useState<{ id: string; receiptNumber: string; amount: number; paidOn: string } | null>(null);
 
   async function pay(event: React.FormEvent) {
     event.preventDefault();
@@ -72,8 +82,12 @@ export function BillActions({
     const result = await recordPayment({ billId, amount: Number(amount), mode, paidOn, reference, notes: instalments.length ? instalment : "" });
     setPending(false);
     if (!result.ok) return setError(result.error);
-    setPaying(false);
+    setSaved({ id: result.data.id, receiptNumber: result.data.receiptNumber, amount: Number(amount), paidOn });
     setReference("");
+  }
+  function closePayment() {
+    setPaying(false);
+    setSaved(null);
   }
 
   async function cancel() {
@@ -89,8 +103,11 @@ export function BillActions({
     setPending(true);
     setError("");
     const result = await reviseDocument(billId);
-    setPending(false);
-    if (!result.ok) return setError(result.error);
+    if (!result.ok) {
+      setPending(false);
+      return setError(result.error);
+    }
+    // Stays busy until the draft opens: a second click while it loads made a second draft.
     router.push(`/bill-generator?bill=${result.data.id}`);
   }
 
@@ -98,8 +115,11 @@ export function BillActions({
     setPending(true);
     setError("");
     const result = await copyToDraft(billId, toFormatId);
-    setPending(false);
-    if (!result.ok) return setError(result.error);
+    if (!result.ok) {
+      setPending(false);
+      return setError(result.error);
+    }
+    // Stays busy until the draft opens: a second click while it loads made a second draft.
     router.push(`/bill-generator?bill=${result.data.id}`);
   }
 
@@ -107,7 +127,7 @@ export function BillActions({
     return (
       <>
         <span className="text-ui text-fg-2">
-          {isSale ? "Cancel this bill? Its rooms go back on sale." : "Mark this as declined by the client? It stays on record."}
+          {isSale ? "Cancel this bill?" : "Mark as declined?"}
         </span>
         <Button onClick={() => setConfirmCancel(false)} disabled={pending}>
           Keep
@@ -187,6 +207,7 @@ export function BillActions({
           variant="primary"
           onClick={() => {
             setError("");
+            setSaved(null);
             // On a quotation, the next instalment and its amount; otherwise what is outstanding.
             setInstalment(instalments[0]?.label ?? "");
             setAmount(String(instalments[0]?.remaining ?? outstanding));
@@ -197,14 +218,49 @@ export function BillActions({
         </Button>
       ) : null}
 
-      {paying ? (
+      {paying && saved ? (
+        <SidePanel
+          title="Payment saved"
+          subtitle={`Receipt ${saved.receiptNumber}`}
+          onClose={closePayment}
+          footer={
+            <Button variant="primary" onClick={closePayment}>
+              Done
+            </Button>
+          }
+        >
+          <div data-payment-saved className="flex flex-col gap-3 p-4 md:p-5">
+            <p className="text-body text-fg">
+              {inr(saved.amount)} received.{confirmation ? " Booking confirmed." : ""}
+            </p>
+            {confirmation ? (
+              <ShareFile
+                url={`/api/bills/${billId}?as=pdf`}
+                filename={pdfName}
+                phone={phone}
+                text={message}
+                label="Send confirmation"
+                className="w-full"
+              />
+            ) : null}
+            <ShareFile
+              url={`/api/receipts/${saved.id}`}
+              filename={`Receipt ${saved.receiptNumber.replace(/\//g, "-")}.pdf`}
+              phone={phone}
+              text={receiptMessage({ client, company }, saved)}
+              label="Send receipt"
+              className="w-full"
+            />
+          </div>
+        </SidePanel>
+      ) : paying ? (
         <SidePanel
           title="Record payment"
           subtitle={`${inr(outstanding)} outstanding`}
-          onClose={() => setPaying(false)}
+          onClose={closePayment}
           footer={
             <>
-              <Button onClick={() => setPaying(false)}>Cancel</Button>
+              <Button onClick={closePayment}>Cancel</Button>
               <Button variant="primary" type="submit" form="payment-form" disabled={pending}>
                 {pending ? "Saving" : "Save payment"}
               </Button>
@@ -253,7 +309,7 @@ export function BillActions({
               </Select>
             </Field>
             <Field label="Date received" htmlFor="pay-date">
-              <DateInput id="pay-date" clearLabel="Clear date received" value={paidOn} onValueChange={(value) => setPaidOn(value)} />
+              <DateInput id="pay-date" clearLabel="Clear date received" max={today} value={paidOn} onValueChange={(value) => setPaidOn(value)} />
             </Field>
             <Field label="Reference" htmlFor="pay-ref" hint="Optional. UTR, cheque number or similar.">
               <Input id="pay-ref" value={reference} onChange={(e) => setReference(e.target.value)} />

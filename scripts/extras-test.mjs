@@ -305,7 +305,7 @@ try {
   await me.ready("#imp-paste");
   const pasted = [
     ["Company Name", "Contact Person", "Mobile", "Email", "Type", "GSTIN"],
-    ["Sunrise Weddings", "Anita Rao", "98765 43210", "anita@sunrise.in", "Travel agent", "GSTIN 29ABCDE1234F1Z5"],
+    ["Sunrise Weddings", "Anita Rao", "98765 43210", "anita@sunrise.in", "Travel agent", "GSTIN 29ABCDE1234F1ZW"],
     ["Different Name Pvt Ltd", "Someone", "+91-98111-22334", "", "", ""],
     ["Bad Mail Co", "Yash", "", "not-an-email", "", ""],
     ["sunrise weddings", "", "", "", "", ""],
@@ -333,7 +333,7 @@ try {
   const sunrise = await one("select c.type, c.registration, cc.name, cc.phone, cc.email, cc.is_primary from clients c join client_contacts cc on cc.client_id = c.id where c.name = 'Sunrise Weddings'");
   record(
     "an imported client has its type, registration line and contact",
-    sunrise?.type === "agent" && sunrise.registration === "GSTIN 29ABCDE1234F1Z5" && sunrise.name === "Anita Rao" && sunrise.phone === "98765 43210" && sunrise.is_primary,
+    sunrise?.type === "agent" && sunrise.registration === "29ABCDE1234F1ZW" && sunrise.name === "Anita Rao" && sunrise.phone === "98765 43210" && sunrise.is_primary,
     j(sunrise),
   );
   record("only the two good rows were added", Number((await one("select count(*) from clients")).count) === 3);
@@ -561,6 +561,17 @@ try {
   record("the client's whole advance is credit again", await me.waitFor("[...document.querySelectorAll('tbody tr')].find((t) => t.innerText.includes('Tarang'))?.innerText.includes('Advance ₹20,000')"));
 
   // =====================================================================
+  section("Bills: rooms are typed by hand, inventory is off");
+  await me.goto("/bill-generator");
+  await me.click("Add room");
+  record(
+    "Add room gives a typed room, though the inventory has rooms; nothing is picked from it",
+    (await me.waitFor("document.querySelector('[data-line-kind=typed-room]')")) &&
+      !(await me.eval("Boolean(document.querySelector('select[id$=-room]'))")) &&
+      !(await me.eval("[...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Other room')")),
+  );
+
+  // =====================================================================
   section("Every screen fits a phone");
   await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await me.send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -575,6 +586,14 @@ try {
     await me.shot(`phone\\${path.replace(/[/?=]/g, "_") || "home"}`);
   }
   record(`none of ${screens.length} screens scrolls sideways at 390px`, wide.length === 0, wide.join("; "));
+  // The bottom bar: four screens and More, which opens the rest.
+  await me.goto("/");
+  await me.eval("document.querySelector('[data-more-tab]').click()");
+  const more = await me.eval("[...document.querySelectorAll('#more-menu a')].map((a) => a.innerText.trim()).join(', ')");
+  record("More on the phone's bottom bar opens the other screens", ["Payments", "Reports", "Activity", "Settings"].every((x) => more.split(', ').includes(x)), more);
+  await me.shot("phone\\more-menu");
+  await me.eval("[...document.querySelectorAll('#more-menu a')].find((a) => a.innerText.trim() === 'Reports').click()");
+  record("picking one goes there and closes the list", (await me.waitFor("location.pathname === '/reports'")) && !(await me.eval("Boolean(document.getElementById('more-menu'))")));
 } catch (error) {
   console.log(`\nscript error: ${error.stack ?? error}`);
   results.push({ step: "script error", ok: false });

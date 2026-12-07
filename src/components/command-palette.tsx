@@ -21,7 +21,7 @@ const COMMANDS: Item[] = [
   { kind: "Go to", title: "Record advance", subtitle: "Payments", href: "/payments?advance=new" },
   { kind: "Go to", title: "Payments to hotels", subtitle: "What you owe hotels", href: "/payments/hotels" },
   { kind: "Go to", title: "Reports", subtitle: "", href: "/reports" },
-  { kind: "Go to", title: "Import from a spreadsheet", subtitle: "Clients or rooms, from Google Sheets or Excel", href: "/import" },
+  { kind: "Go to", title: "Import from a spreadsheet", subtitle: "From Google Sheets or Excel", href: "/import" },
   { kind: "Go to", title: "Activity", subtitle: "Who did what", href: "/activity" },
   { kind: "Go to", title: "Settings", subtitle: "", href: "/settings" },
 ];
@@ -34,7 +34,7 @@ export const openSearch = () => window.dispatchEvent(new Event(OPEN_SEARCH));
   Search everything from anywhere: Ctrl+K (Cmd+K on a Mac), or the Search
   button. Arrow keys move, Enter opens, Escape closes.
 */
-export function CommandPalette() {
+export function CommandPalette({ inventory = false }: { inventory?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -90,7 +90,9 @@ export function CommandPalette() {
   }, [query]);
 
   const q = query.trim().toLowerCase();
-  const commands = q ? COMMANDS.filter((c) => c.title.toLowerCase().includes(q)) : COMMANDS;
+  // The Inventory screen is hidden for now, unless switched on.
+  const offered = inventory ? COMMANDS : COMMANDS.filter((c) => !c.href.startsWith("/inventory") && c.href !== "/payments/hotels");
+  const commands = q ? offered.filter((c) => c.title.toLowerCase().includes(q)) : offered;
   const items: Item[] = q.length >= 2 ? [...hits, ...commands] : commands;
 
   function go(item: Item | undefined) {
@@ -144,8 +146,8 @@ export function CommandPalette() {
             aria-expanded="true"
             aria-controls={listId}
             aria-activedescendant={items.length ? `${listId}-${active}` : undefined}
-            aria-label="Search clients, bills, rooms and receipts"
-            placeholder="Search clients, bills, rooms, receipts"
+            aria-label={inventory ? "Search clients, bills, rooms and receipts" : "Search clients, bills and receipts"}
+            placeholder={inventory ? "Search clients, bills, rooms, receipts" : "Search clients, bills, receipts"}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

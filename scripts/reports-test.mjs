@@ -371,8 +371,11 @@ try {
     (k) => k,
     [["0 to 30 days", "d0"], ["31 to 60", "d31"], ["61 to 90", "d61"], ["Over 90", "d90"], ["Less credit", "credit"], ["Owed", "net"]],
   );
-  const owedTotal = [...owed.values()].reduce((s, g) => s + g.net, 0);
+  // What is owed is added up over the clients who owe: one client's credit is not taken off another's dues.
+  const owedTotal = [...owed.values()].reduce((s, g) => s + Math.max(g.net, 0), 0);
+  const creditHeld = [...owed.values()].reduce((s, g) => s + Math.max(-g.net, 0), 0);
   record("the headline Owed to you matches", near(money(await figure("Owed to you")), owedTotal), `${await figure("Owed to you")} vs ${owedTotal}`);
+  record("credit held for clients is shown on its own, not netted", near(money(await figure("Credit you hold for clients")), creditHeld), `${await figure("Credit you hold for clients")} vs ${creditHeld}`);
   record("a payment on a cancelled bill shows as credit, not lost", near(money(rowFor(owedTable, "Client Three")?.[col(owedTable, "Owed")]), -2000), rowFor(owedTable, "Client Three")?.join(" | "));
   record("last year's unpaid bill still counts, in the over 90 days column", near(money(rowFor(owedTable, "Client One")?.[col(owedTable, "Over 90")]), bill("b7").total));
   await shot("rp-owed");

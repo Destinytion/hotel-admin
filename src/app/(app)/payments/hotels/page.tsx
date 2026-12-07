@@ -60,7 +60,7 @@ export default function HotelPaymentsPage() {
     <>
       <PageHeader
         title="Payments"
-        description="What you owe each hotel for the rooms you hold, and what you have paid them."
+        description="What you owe hotels, and what you paid."
       />
       <LinkTabs label="Payments" current="/payments/hotels" tabs={PAYMENT_TABS} />
       <Suspense fallback={<ListSkeleton />}>

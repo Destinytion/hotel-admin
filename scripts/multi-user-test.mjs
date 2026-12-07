@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import { PICK_CITY } from "./lib/pick-city.mjs";
 
 const [EDGE, OUT, BASE, ...flags] = process.argv.slice(2);
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.split("=")[1] ?? fallback;
@@ -214,7 +215,7 @@ async function openClientEdit(p, clientName) {
   await p.waitFor("document.getElementById('cl-address')");
 }
 
-/** Fills a bill and stops on the "Yes, finalise" question. */
+/** Fills a bill and stops on the "Create bill" question. */
 async function prepareBill(p, { client, room, night, rooms, other }) {
   await p.goto("/bill-generator");
   await p.waitFor(`(() => { const el = document.querySelector("#company"); return el && Object.keys(el).some((k) => k.startsWith("__reactProps")); })()`);
@@ -233,8 +234,10 @@ async function prepareBill(p, { client, room, night, rooms, other }) {
     await p.setInput("#line-1-desc", other);
     await p.setInput("#line-1-rate", "100");
   }
-  await p.click("Finalise");
-  await p.waitButton("Yes, finalise");
+  // A GST bill needs its place of supply (a room from inventory fills it in; an item does not).
+  await p.eval(PICK_CITY);
+  await p.click("Submit");
+  await p.waitButton("Create bill");
 }
 
 /** After a simultaneous finalise: who got a bill, and what the others were told. */
@@ -300,7 +303,7 @@ try {
   for (let round = 1; round <= ROUNDS; round++) {
     const night = plusDays(round);
     await together((p, i) => prepareBill(p, { client: CLIENTS[i], room: ROOM, night, rooms: 2 }));
-    await together((p) => p.clickNow("Yes, finalise"));
+    await together((p) => p.clickNow("Create bill"));
     const outcomes = await together(finaliseOutcome);
     const winners = outcomes.filter((o) => o.won);
     const losers = outcomes.filter((o) => !o.won);
@@ -330,7 +333,7 @@ try {
     section(`Bill numbers: 4 people finalise at the same instant (${ROUNDS} rounds)`);
     for (let round = 1; round <= ROUNDS; round++) {
       await together((p, i) => prepareBill(p, { client: CLIENTS[i], other: `Service ${round}` }));
-      await together((p) => p.clickNow("Yes, finalise"));
+      await together((p) => p.clickNow("Create bill"));
       const outcomes = await together(finaliseOutcome);
       record(`round ${round}: all 4 bills are finalised`, outcomes.every((o) => o.won), outcomes.filter((o) => !o.won).map((o) => `${o.name}: ${o.message}`).join(" / "));
     }
@@ -364,7 +367,7 @@ try {
     const liveNight = plusDays(6);
     const before = await bilal.eval(cellFor(liveNight));
     await prepareBill(asha, { client: "Client A", room: ROOM, night: liveNight, rooms: 1 });
-    await asha.clickNow("Yes, finalise");
+    await asha.clickNow("Create bill");
     await asha.waitFor("location.pathname.startsWith('/bills/')");
     record("rooms sold by Asha come off Bilal's inventory grid without him reloading", before === "5" && (await bilal.waitFor(`${cellFor(liveNight)} === "4"`, 40000)), `${before} -> ${await bilal.eval(cellFor(liveNight))}`);
 
@@ -378,7 +381,7 @@ try {
     await chitra.setInput("#line-1-in", watchNight);
     const sawFive = await chitra.sees("5 of 5 left for these nights.");
     await prepareBill(dev, { client: "Client D", room: ROOM, night: watchNight, rooms: 3 });
-    await dev.clickNow("Yes, finalise");
+    await dev.clickNow("Create bill");
     await dev.waitFor("location.pathname.startsWith('/bills/')");
     record("the rooms-left count on Chitra's open bill drops when Dev sells, without her touching it", sawFive && (await chitra.sees("2 of 5 left for these nights.", 40000)));
 
@@ -438,6 +441,8 @@ try {
     await asha.waitFor("document.querySelector('#line-1-desc')");
     await asha.setInput("#line-1-desc", "Consulting");
     await asha.setInput("#line-1-rate", "1000");
+    // A GST bill needs its city; it is saved with the draft, so Bilal's copy has it too.
+    await asha.eval(PICK_CITY);
     await asha.click("Save draft");
     await asha.waitFor("location.search.includes('bill=')");
     await asha.sees("Edit draft");
@@ -459,8 +464,8 @@ try {
     record("Bilal can load Asha's version of the draft", await bilal.waitFor(`document.querySelector('#notes')?.value === "Note written by Asha" && document.querySelector('#line-1-rate')?.value === "1000"`));
 
     const finalBefore = (await one("select count(*)::int as n from bills where status = 'final'")).n;
-    await Promise.all([asha, bilal].map(async (p) => { await p.click("Finalise"); await p.waitButton("Yes, finalise"); }));
-    await Promise.all([asha.clickNow("Yes, finalise"), bilal.clickNow("Yes, finalise")]);
+    await Promise.all([asha, bilal].map(async (p) => { await p.click("Submit"); await p.waitButton("Create bill"); }));
+    await Promise.all([asha.clickNow("Create bill"), bilal.clickNow("Create bill")]);
     await Promise.all([asha, bilal].map((p) => p.waitFor("location.pathname.startsWith('/bills/')", 40000)));
     const finalAfter = (await one("select count(*)::int as n from bills where status = 'final'")).n;
     const finalisedLog = (await one("select count(*)::int as n from audit_log where entity = 'bill' and entity_id = $1 and action = 'finalised'", [draftId])).n;

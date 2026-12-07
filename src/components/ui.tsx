@@ -7,8 +7,19 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 const control =
   "h-11 md:h-9 w-full rounded-md border border-line bg-surface px-2.5 text-body text-fg outline-none transition-colors duration-150 placeholder:text-fg-3 hover:border-line-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-60";
 
-export function Input({ className, ...rest }: ComponentProps<"input">) {
-  return <input className={cx(control, className)} {...rest} />;
+export function Input({ className, onFocus, ...rest }: ComponentProps<"input">) {
+  return (
+    <input
+      className={cx(control, className)}
+      {...rest}
+      onFocus={(event) => {
+        // A number box selects what is in it, so typing replaces a filled-in
+        // price instead of adding digits to it (100 became 1002000).
+        if (rest.type === "number") event.currentTarget.select();
+        onFocus?.(event);
+      }}
+    />
+  );
 }
 
 export function Select({ className, ...rest }: ComponentProps<"select">) {

@@ -6,7 +6,6 @@ import { companyPictures } from "@/server/doc-assets";
 import { renderReceiptDocx } from "@/server/receipt-docx";
 import { renderReceiptPdf } from "@/server/receipt-pdf";
 import type { ReceiptSnapshot } from "@/server/receipts";
-import { planStatus, readSchedule, scheduleShown } from "@/lib/bill-document";
 
 /*
   The receipt for one payment, made fresh from the database each time: a PDF,
@@ -98,7 +97,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const row = result.rows[0];
   if (!row || !row.receipt_number) return new Response("No such receipt.", { status: 404 });
 
-  // A payment on a quotation or proforma reads as a payment against it, with the plan as it stood.
+  // A payment on a quotation or proforma reads as a payment against it.
   const doc = row.doc_number
     ? {
         title: row.doc_title ?? "Quotation",
@@ -108,7 +107,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         receivedToDate: row.doc_received ?? 0,
       }
     : null;
-  const plan = doc ? planStatus(scheduleShown(readSchedule(row.doc_data)), doc.receivedToDate, row.paid_on) : [];
 
   const data = {
     number: row.receipt_number,
@@ -124,7 +122,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     contact: { email: row.company_email, phone: row.company_phone },
     teamName: row.team_name ?? row.doc_team ?? "",
     uses: row.uses,
-    plan,
+    onBooking: Boolean(doc),
     bill: doc
       ? doc
       : row.bill_number

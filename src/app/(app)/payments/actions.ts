@@ -4,10 +4,11 @@ import { refresh } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
-import { inr, isISODate, round2, todayISO } from "@/lib/format";
+import { inr, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity, userName } from "@/server/activity";
 import { advanceLeft, billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
+import { checkPaidOn } from "@/server/paid-on";
 
 export type AdvanceInput = {
   companyId: string;
@@ -29,7 +30,7 @@ export async function recordAdvance(input: AdvanceInput) {
     const amount = round2(Number(input.amount));
     if (!Number.isFinite(amount) || amount <= 0) throw new UserError("Enter the amount received.");
     if (amount > 100_000_000) throw new UserError("That amount is too large.");
-    if (!isISODate(input.paidOn)) throw new UserError("Pick the date the money was received.");
+    checkPaidOn(input.paidOn, "Pick the date the money was received.");
 
     const saved = await db.transaction(async (tx) => {
       const [[company], [client]] = await Promise.all([
@@ -38,7 +39,8 @@ export async function recordAdvance(input: AdvanceInput) {
       ]);
       if (!company) throw new UserError("That company could not be found.");
       if (!client) throw new UserError("That client could not be found.");
-      const receiptNumber = await issueReceiptNumber(tx, company, input.paidOn);
+      // Numbered in the year the receipt is issued, whatever the date the money came in.
+      const receiptNumber = await issueReceiptNumber(tx, company, todayISO());
       const [payment] = await tx
         .insert(schema.payments)
         .values({

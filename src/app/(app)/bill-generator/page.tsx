@@ -6,10 +6,12 @@ import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { addDays, todayISO } from "@/lib/format";
 import { isUuid } from "@/lib/result";
+import { inventoryInBills } from "@/lib/features";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/ui";
 import { userName } from "@/server/activity";
 import { nights, summariseStay, type StayAvailability } from "@/server/availability";
 import { pictureUrls } from "@/server/bill-doc";
+import { ownHolds } from "@/server/bookings";
 import { asLayout, readDetails, readSchedule } from "@/lib/bill-document";
 import { GeneratorClient, type Draft, type Options } from "./generator-client";
 
@@ -17,13 +19,15 @@ export const metadata = { title: "Invoice Generator | Hotel Admin" };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-const DESCRIPTION = "Fill in from top to bottom. The preview is exactly what gets printed.";
+const DESCRIPTION = "";
 
 async function GeneratorContent({ searchParams }: { searchParams: SearchParams }) {
   const me = await requireUser();
   const params = await searchParams;
 
-  const [companies, formats, clients, rooms, services, teamRows] = await Promise.all([
+  // Rooms are typed by hand on bills for now; with the switch on, rooms from Inventory are offered too.
+  const fromInventory = inventoryInBills();
+  const [companies, formats, clients, allRooms, services, teamRows] = await Promise.all([
     db.select().from(schema.companies).where(eq(schema.companies.active, true)).orderBy(asc(schema.companies.name)),
     db
       .select()
@@ -119,7 +123,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
     })),
     clients: clients.rows,
     teams,
-    rooms: rooms.map((r) => ({
+    rooms: (fromInventory ? allRooms : []).map((r) => ({
       id: r.id,
       label: [r.name, r.hotel, r.city].filter(Boolean).join(", "),
       room: r.name,
@@ -177,11 +181,22 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
         .orderBy(asc(schema.billLines.position));
       const data = bill.data as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; showGstin?: boolean };
       const availability: Record<number, StayAvailability> = {};
+      // The booking this was made from holds these same rooms: they are not counted against it.
+      const own = await ownHolds(db, bill.id);
+      // The bill this one replaces, to say so before finalising.
+      const replacesId = (bill.data as { replaces?: string } | null)?.replaces;
+      const [replacing] =
+        replacesId && isUuid(replacesId)
+          ? await db
+              .select({ number: schema.bills.number })
+              .from(schema.bills)
+              .where(and(eq(schema.bills.id, replacesId), eq(schema.bills.status, "final")))
+          : [];
       await Promise.all(
         lines.map(async (l, i) => {
-          if (l.kind === "room" && l.roomTypeId && l.checkIn && l.nights) {
+          if (fromInventory && l.kind === "room" && l.roomTypeId && l.checkIn && l.nights) {
             availability[i + 1] = summariseStay(
-              await nights(db, l.checkIn, addDays(l.checkIn, l.nights - 1), l.roomTypeId),
+              await nights(db, l.checkIn, addDays(l.checkIn, l.nights - 1), l.roomTypeId, own),
             );
           }
         }),
@@ -209,6 +224,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
         notes: data.notes ?? "",
         details: readDetails(bill.data),
         schedule: readSchedule(bill.data),
+        replacesNumber: replacing?.number ?? null,
         lines: lines.map((l, i) => {
           // A room's first line names it; the lines after are its sharing and meals.
           const [name, ...rest] = l.description.split("\n");
@@ -216,9 +232,10 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
             id: i + 1,
             kind: l.kind,
             // A room line with no room type was typed by hand, not picked from stock.
-            manual: l.kind === "room" && !l.roomTypeId,
-            roomTypeId: l.roomTypeId ?? "",
-            description: l.kind === "other" ? l.description : l.roomTypeId ? "" : name,
+            // With inventory off on bills, a room once picked from stock opens as typed, with its name.
+            manual: l.kind === "room" && (!l.roomTypeId || !fromInventory),
+            roomTypeId: fromInventory ? (l.roomTypeId ?? "") : "",
+            description: l.kind === "other" ? l.description : l.roomTypeId && fromInventory ? "" : name,
             extra: l.kind === "room" ? rest.join(" ").trim() : "",
             checkIn: l.checkIn ?? "",
             nights: l.nights ?? 1,

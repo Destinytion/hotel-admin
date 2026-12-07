@@ -1,7 +1,8 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { schema } from "@/db";
 import { inr, round2, todayISO } from "@/lib/format";
-import type { Executor } from "./availability";
+import { isUuid } from "@/lib/result";
+import { assertRoomsLeft, holdsRooms, type Executor } from "./availability";
 import { logActivity } from "./activity";
 import { advanceLeft, billOutstanding } from "./receipts";
 
@@ -32,6 +33,54 @@ export async function madeFrom(ex: Executor, sourceBillId: string | null) {
     next = row?.source ?? null;
   }
   return ids;
+}
+
+/**
+ * The documents a draft stands in for: the booking it was made from, and the
+ * bill it replaces. The rooms they hold are its own, so they are not counted
+ * against it.
+ */
+export async function ownHolds(ex: Executor, draftId: string | undefined) {
+  if (!draftId || !isUuid(draftId)) return [];
+  const [draft] = await ex
+    .select({ sourceBillId: schema.bills.sourceBillId, data: schema.bills.data })
+    .from(schema.bills)
+    .where(eq(schema.bills.id, draftId));
+  if (!draft) return [];
+  const replaces = (draft.data as { replaces?: unknown } | null)?.replaces;
+  const ids = await madeFrom(ex, draft.sourceBillId);
+  if (typeof replaces === "string" && isUuid(replaces)) ids.push(...(await madeFrom(ex, replaces)));
+  return [...new Set(ids)];
+}
+
+/**
+ * The first payment on a quotation or proforma confirms the booking, and from
+ * then on it holds its rooms. So before that payment is saved, the rooms must
+ * still be there. Does nothing when the booking holds its rooms already.
+ * Call inside the payment's transaction.
+ */
+export async function assertBookingFits(tx: Executor, billId: string) {
+  const held = await tx.execute<{ holds: boolean }>(
+    sql`select ${holdsRooms(sql.raw("b"))} as holds from bills b where b.id = ${billId}`,
+  );
+  if (held.rows[0]?.holds) return;
+  const lines = await tx
+    .select({
+      kind: schema.billLines.kind,
+      roomTypeId: schema.billLines.roomTypeId,
+      checkIn: schema.billLines.checkIn,
+      nights: schema.billLines.nights,
+      quantity: schema.billLines.quantity,
+      description: schema.billLines.description,
+    })
+    .from(schema.billLines)
+    .where(eq(schema.billLines.billId, billId));
+  const label = new Map(lines.map((l) => [l.roomTypeId ?? "", l.description.split("\n")[0]]));
+  await assertRoomsLeft(
+    tx,
+    lines.map((l) => ({ ...l, quantity: Number(l.quantity) })),
+    (id) => label.get(id) ?? "this room",
+  );
 }
 
 /**

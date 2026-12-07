@@ -143,7 +143,7 @@ export function HotelsClient({
                 ),
               },
               { label: "Cost of rooms", kind: "money", value: (r) => r.owed, total: owed },
-              { label: "For nights passed", kind: "money", value: (r) => r.owedToDate },
+              { label: "For nights passed", kind: "money", value: (r) => r.owedToDate, total: round2(rows.reduce((sum, r) => sum + r.owedToDate, 0)) },
               { label: "Paid", kind: "money", value: (r) => r.paid, total: paid },
               {
                 label: "Still to pay",
@@ -349,7 +349,10 @@ function HotelPaymentForm({
   onSaved: (hotelId: string) => void;
 }) {
   const [hotelId, setHotelId] = useState(initialHotelId);
-  const [companyId, setCompanyId] = useState("");
+  // With one company there is nothing to pick: it paid.
+  const [companyId, setCompanyId] = useState(companies.length === 1 ? companies[0].id : "");
+  // Set once the person has been told this is more than the hotel is owed; saving again then goes through.
+  const [overOk, setOverOk] = useState(false);
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState(MODES[0]);
   const [paidOn, setPaidOn] = useState(today);
@@ -370,9 +373,14 @@ function HotelPaymentForm({
       mode,
       reference,
       notes,
+      overOk,
     });
     setPending(false);
     if (!result.ok) return setError(result.error);
+    if (result.data?.ask) {
+      setOverOk(true);
+      return setError(result.data.ask);
+    }
     onSaved(hotelId);
   }
 
@@ -392,7 +400,14 @@ function HotelPaymentForm({
     >
       <form id="hotel-payment-form" onSubmit={submit} className="flex flex-col gap-4 p-4 md:p-5">
         <Field label="Hotel" htmlFor="hp-hotel">
-          <Select id="hp-hotel" value={hotelId} onChange={(e) => setHotelId(e.target.value)}>
+          <Select
+            id="hp-hotel"
+            value={hotelId}
+            onChange={(e) => {
+              setHotelId(e.target.value);
+              setOverOk(false);
+            }}
+          >
             <option value="">Pick a hotel</option>
             {hotels.map((h) => (
               <option key={h.id} value={h.id}>
@@ -410,7 +425,10 @@ function HotelPaymentForm({
             inputMode="decimal"
             value={amount}
             autoFocus
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => {
+              setAmount(e.target.value);
+              setOverOk(false);
+            }}
             className="tabular-nums"
           />
         </Field>
@@ -422,7 +440,7 @@ function HotelPaymentForm({
           </Select>
         </Field>
         <Field label="Date paid" htmlFor="hp-date">
-          <DateInput id="hp-date" clearLabel="Clear date paid" value={paidOn} onValueChange={(value) => setPaidOn(value)} />
+          <DateInput id="hp-date" clearLabel="Clear date paid" max={today} value={paidOn} onValueChange={(value) => setPaidOn(value)} />
         </Field>
         <Field label="Paid by" htmlFor="hp-company" hint="Optional. Which of your companies paid.">
           <Select id="hp-company" value={companyId} onChange={(e) => setCompanyId(e.target.value)}>

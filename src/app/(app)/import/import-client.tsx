@@ -86,7 +86,7 @@ const columnName = (i: number) => {
   return s;
 };
 
-export function ImportClient({ initialKind }: { initialKind: ImportKind }) {
+export function ImportClient({ initialKind, rooms = false }: { initialKind: ImportKind; rooms?: boolean }) {
   const [kind, setKind] = useState<ImportKind>(initialKind);
   const [source, setSource] = useState<Source>("paste");
   const [pasted, setPasted] = useState("");
@@ -220,7 +220,7 @@ export function ImportClient({ initialKind }: { initialKind: ImportKind }) {
   return (
     <div className="max-w-5xl">
       <Step n={1} title="What are you importing?">
-        <Segmented label="What to import" value={kind} options={KINDS} onChange={changeKind} />
+        {rooms ? <Segmented label="What to import" value={kind} options={KINDS} onChange={changeKind} /> : null}
         <p className="mt-2 text-ui text-fg-3">
           {kind === "clients"
             ? "One client per row. Clients already here, by name, phone or email, are skipped."

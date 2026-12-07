@@ -155,7 +155,7 @@ export function ShareFile({
       role={variant === "menu" ? "menuitem" : undefined}
       className={cx(
         variant === "link"
-          ? "inline-flex items-center gap-1 text-accent hover:underline disabled:opacity-60"
+          ? "inline-flex items-center gap-1 text-accent hover:underline disabled:opacity-60 pointer-coarse:min-h-10"
           : variant === "menu"
             ? "flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-body text-fg transition-colors duration-150 hover:bg-sunken disabled:opacity-60"
             : cx(buttonClass, "disabled:opacity-60"),

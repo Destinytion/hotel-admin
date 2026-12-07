@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { schema } from "@/db";
-import { fmtDate, isISODate } from "@/lib/format";
+import { fmtDate, inr, isISODate } from "@/lib/format";
 import { UserError } from "@/lib/result";
 import { logActivity } from "./activity";
 import type { Executor } from "./availability";
@@ -48,6 +48,15 @@ export function checkBlock(input: BlockNumbers) {
   }
   if (input.releaseDate && !isISODate(input.releaseDate)) {
     throw new UserError("Pick a valid release date.");
+  }
+  // Unsold rooms go back to the hotel on the release date, so it cannot be after the stay.
+  if (input.releaseDate && input.releaseDate > input.lastNight) {
+    throw new UserError("The release date is after the last night.");
+  }
+  if (costPrice !== null && sellPrice > 0 && costPrice > sellPrice) {
+    throw new UserError(
+      `Cost (${inr(costPrice)}) is more than the selling price (${inr(sellPrice)}).`,
+    );
   }
   return {
     firstNight: input.firstNight,

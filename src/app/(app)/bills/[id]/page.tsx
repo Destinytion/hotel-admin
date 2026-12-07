@@ -110,6 +110,8 @@ async function BillContent({ params }: { params: Params }) {
   const outstanding = round2(total - paid);
   // The newer version that replaced this quotation or proforma, if any. Shown only here, never printed.
   const revisedBy = (bill.data as { revisedBy?: string } | null)?.revisedBy ?? null;
+  // The bill issued in place of this one (a GST bill instead of the Non-GST one, say).
+  const replacedBy = (bill.data as { replacedBy?: string } | null)?.replacedBy ?? null;
   const state = billState({
     status: bill.status,
     isSale: bill.isSale,
@@ -185,6 +187,9 @@ async function BillContent({ params }: { params: Params }) {
               phone={phone}
               message={billMessage}
               pdfName={`${docTitle} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`}
+              confirmation={formatLayout === "quotation"}
+              client={snapshot.client.name}
+              company={snapshot.company.name}
             />
           }
         />
@@ -202,10 +207,10 @@ async function BillContent({ params }: { params: Params }) {
             <dd className="text-right">
               <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
             </dd>
-            {revisedBy ? (
+            {revisedBy || replacedBy ? (
               <>
                 <dt className="text-fg-2">Replaced by</dt>
-                <dd className="text-right text-fg">{revisedBy}</dd>
+                <dd className="text-right text-fg">{revisedBy ?? replacedBy}</dd>
               </>
             ) : null}
             {convertedTo ? (
@@ -286,10 +291,7 @@ async function BillContent({ params }: { params: Params }) {
           ) : null}
           {bill.isSale ? null : (
             <p className="mt-4 text-ui text-fg-2">
-              Not a sale yet: it takes no rooms from inventory. Record the advance and each instalment here; every payment gets a
-              receipt, and the first one makes this a booking confirmation. At the end, use{" "}
-              {convertFormat ? `"Convert to ${convertFormat.layout === "gst" ? "GST" : "Non-GST"} Invoice"` : "More, then Make … from this"}: the
-              payments move onto the invoice, which shows only the balance.
+              The first payment confirms the booking. After the stay, convert it to an invoice.
             </p>
           )}
 

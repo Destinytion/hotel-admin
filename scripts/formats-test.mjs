@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import pg from "pg";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { Browser, docxText } from "./lib/browser.mjs";
+import { PICK_CITY } from "./lib/pick-city.mjs";
 
 const [EDGE, OUT, BASE, TODAY] = process.argv.slice(2);
 if (!process.env.DATABASE_URL?.includes("test")) {
@@ -55,7 +56,7 @@ const images = (bytes) => (bytes.toString("latin1").match(/\/Subtype\s*\/Image/g
 const company = await one("select * from companies where name = 'Destinytion Hospitality & Events'");
 if (!company) throw new Error("Run npm run db:seed on the test database first.");
 const FMT = Object.fromEntries((await db.query("select id, name from formats where company_id = $1", [company.id])).rows.map((r) => [r.name, r.id]));
-const CLIENT = { id: randomUUID(), name: "Sage University", address: "Kailod Kartal, Indore", gstin: "23ABCDE1234F1Z5" };
+const CLIENT = { id: randomUUID(), name: "Sage University", address: "Kailod Kartal, Indore", gstin: "23ABCDE1234F1Z8" };
 await db.query("insert into clients (id, name, address, registration) values ($1, $2, $3, $4)", [CLIENT.id, CLIENT.name, CLIENT.address, CLIENT.gstin]);
 await db.query("insert into client_contacts (client_id, name, phone, is_primary) values ($1, 'Prof. R. Sharma', '98260 11223', true)", [CLIENT.id]);
 
@@ -118,8 +119,8 @@ async function makeBill(formatName, { tax = 0, discount = 0, discountPercent = f
   if (tax) await me.setValue("#tax", tax);
   if (discountPercent) await me.clickSel('[data-discount-mode="percent"]');
   if (discount) await me.setValue("#discount", discount);
-  await me.click("Finalise");
-  await me.click("Yes, finalise");
+  await me.click("Submit");
+  await me.clickSel("[data-create]");
   if (!(await me.waitFor("location.pathname.startsWith('/bills/')"))) throw new Error(`could not finalise the ${formatName}`);
   const id = await me.eval("location.pathname.split('/')[2]");
   const bill = await one("select * from bills where id = $1", [id]);
@@ -164,13 +165,16 @@ try {
   await me.setValue("#line-1-rate", 1000);
   record("a new bill starts at 5% GST", (await me.eval("document.getElementById('tax').value")) === "5");
   await me.setValue("#tax", 0);
-  await me.click("Finalise");
+  await me.click("Submit");
+  record("a GST bill without its city is stopped before the finalise question", (await me.waitFor("document.body.innerText.includes('Pick the city.')")) && !(await me.eval("Boolean(document.querySelector('[data-gst-warning]'))")));
+  await me.eval(PICK_CITY);
+  await me.click("Submit");
   record("finalising a GST bill at 0% GST warns first", await me.waitFor("document.querySelector('[data-gst-warning]')"));
   await me.click("Back");
   await new Promise((r) => setTimeout(r, 900));
   await me.goto("/bill-generator");
   record("coming back after leaving offers the unsaved bill", await me.waitFor("document.querySelector('[data-autosave]')"));
-  await me.click("Bring it back");
+  await me.click("Restore");
   record(
     "bringing it back restores what was typed",
     await me.waitFor("document.getElementById('client')?.value === 'Sage Universty' && document.getElementById('line-1-desc')?.value === 'Sightseeing'"),
@@ -190,7 +194,7 @@ try {
   const screen = await me.eval("document.querySelector('[aria-label=\"Bill preview\"]').innerText.replace(/\\s+/g, ' ')");
   const gstWanted = [
     "INVOICE", gst.bill.number, "Place of Supply", "Indore, Madhya Pradesh", "Booking Ref", "Team Alpha",
-    "Billed By", "GSTIN: 23AERPU4151P1ZR", "Billed To", "Sage University", "GSTIN: 23ABCDE1234F1Z5",
+    "Billed By", "GSTIN: 23AERPU4151P1ZR", "Billed To", "Sage University", "GSTIN: 23ABCDE1234F1Z8",
     "Booking Details", "Radisson Blu", longDate(CHECK_IN), longDate(addDays(CHECK_IN, 2)), "Triple sharing",
     // Filled from the charges, not typed again.
     "Breakfast and dinner)", "Includes", "Food Expense, Transport",
@@ -293,6 +297,27 @@ try {
     await me.goto(`${path}#zoom=page-fit`);
     await me.shot(`formats\\${name}-pdf`);
   }
+
+  // ---------------------------------------------------------------------
+  section("Inventory is hidden for now");
+  await me.goto("/");
+  await me.sees("To collect");
+  record("Home has no To pay hotels card", !(await me.eval("document.body.innerText.includes('To pay hotels')")));
+  const menu = await me.eval("[...document.querySelectorAll('nav[aria-label=Main] a')].map((a) => a.getAttribute('href')).join(' ')");
+  record("the menu has no Inventory", !menu.split(" ").includes("/inventory") && menu.split(" ").includes("/payments"), menu);
+  await me.goto("/payments");
+  await me.sees("Payments");
+  record("Payments has no To hotels tab", !(await me.eval("[...document.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/payments/hotels')")));
+  await me.goto("/reports");
+  await me.ready("[role=tablist]");
+  const tabs = await me.eval("[...document.querySelectorAll('[role=tablist] [role=tab]')].map((t) => t.innerText.trim()).join(', ')");
+  record("Reports has Sales and Owed, no Inventory tab", tabs === "Sales, Owed", tabs);
+  await me.goto("/import");
+  await me.sees("Import from a spreadsheet");
+  record("Import takes clients only", !(await me.eval("[...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Rooms held')")));
+  await me.goto("/bill-generator");
+  await me.click("Add room");
+  record("on a bill, Add room is a room typed by hand", (await me.waitFor("document.querySelector('[data-line-kind=typed-room]')")) && !(await me.eval("Boolean(document.querySelector('select[id$=-room]'))")));
 } catch (error) {
   console.log(`\nscript error: ${error.stack ?? error}`);
   results.push({ step: "script error", ok: false });

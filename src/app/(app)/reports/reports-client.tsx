@@ -6,9 +6,9 @@ import { ReportTable } from "@/components/report-table";
 import { fmtDateLong, inr, round2 } from "@/lib/format";
 
 export type ReportData = {
-  byMonth: { month: string; bills: number; subtotal: number; tax: number; total: number }[];
+  byMonth: { month: string; bills: number; subtotal: number; tax: number; discount: number; total: number }[];
   byClient: { id: string; name: string; bills: number; total: number; received: number }[];
-  byCompany: { id: string; name: string; bills: number; subtotal: number; tax: number; total: number }[];
+  byCompany: { id: string; name: string; bills: number; subtotal: number; tax: number; discount: number; total: number }[];
   cancelled: { bills: number; total: number };
   outstanding: {
     id: string;
@@ -50,7 +50,10 @@ export function ReportsClient({
   companyName,
   rangeSlug,
   companySlug,
+  inventory = false,
 }: {
+  /** Whether the Inventory tab is shown; inventory is hidden for now. */
+  inventory?: boolean;
   data: ReportData;
   /** "in this financial year" or "from 01 Nov 2026 to 30 Nov 2026" */
   period: string;
@@ -65,7 +68,7 @@ export function ReportsClient({
   return (
     <div className="space-y-4 px-4 pb-6 md:px-6">
       <div role="tablist" aria-label="Report" className="inline-flex rounded-md border border-line p-0.5">
-        {TABS.map((t) => (
+        {TABS.filter((t) => inventory || t.key !== "inventory").map((t) => (
           <button
             key={t.key}
             type="button"
@@ -108,19 +111,22 @@ function Sales({ data, period, scope, slug }: { data: ReportData; period: string
   const bills = data.byMonth.reduce((s, r) => s + r.bills, 0);
   const subtotal = sum(data.byMonth, (r) => r.subtotal);
   const tax = sum(data.byMonth, (r) => r.tax);
+  // Shown only when a discount was given, so that before tax + tax - discount = total can be seen.
+  const discount = sum(data.byMonth, (r) => r.discount);
   const total = sum(data.byMonth, (r) => r.total);
   const received = sum(data.byClient, (r) => r.received);
 
   return (
     <div className="space-y-4">
       <p className="text-ui text-fg-2">
-        Finalised bills dated {period}, for {scope}. Drafts, quotations and cancelled bills are left out.
+        Bills dated {period}, for {scope}. Drafts, quotations and cancelled bills are not counted.
       </p>
       <Figures
         items={[
           ["Bills", bills.toLocaleString("en-IN")],
           ["Before tax", inr(subtotal)],
           ["Tax", inr(tax)],
+          ...(discount > 0.004 ? ([["Discounts", inr(discount)]] as [string, string][]) : []),
           ["Total billed", inr(total)],
           ["Received on these bills", inr(received)],
         ]}
@@ -132,7 +138,7 @@ function Sales({ data, period, scope, slug }: { data: ReportData; period: string
         </p>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <ReportTable
           id="sales-month"
           title="By month"
@@ -145,6 +151,7 @@ function Sales({ data, period, scope, slug }: { data: ReportData; period: string
             { label: "Bills", kind: "count", value: (r) => r.bills, total: bills },
             { label: "Before tax", kind: "money", value: (r) => r.subtotal, total: subtotal },
             { label: "Tax", kind: "money", value: (r) => r.tax, total: tax },
+            ...(discount > 0.004 ? [{ label: "Discount", kind: "money" as const, value: (r: { discount: number }) => r.discount, total: discount }] : []),
             { label: "Total", kind: "money", value: (r) => r.total, total },
           ]}
         />
@@ -160,6 +167,7 @@ function Sales({ data, period, scope, slug }: { data: ReportData; period: string
             { label: "Bills", kind: "count", value: (r) => r.bills, total: bills },
             { label: "Before tax", kind: "money", value: (r) => r.subtotal, total: subtotal },
             { label: "Tax", kind: "money", value: (r) => r.tax, total: tax },
+            ...(discount > 0.004 ? [{ label: "Discount", kind: "money" as const, value: (r: { discount: number }) => r.discount, total: discount }] : []),
             { label: "Total", kind: "money", value: (r) => r.total, total },
           ]}
         />
@@ -187,21 +195,23 @@ function Sales({ data, period, scope, slug }: { data: ReportData; period: string
 
 function Owed({ data, today, scope, slug }: { data: ReportData; today: string; scope: string; slug: string }) {
   const rows = data.outstanding.map((r) => ({ ...r, net: round2(r.d0 + r.d31 + r.d61 + r.d90 - r.credit) }));
-  const net = sum(rows, (r) => r.net);
+  // What is owed is added up over the clients who owe. A client in credit is
+  // listed with a minus, but their credit does not reduce what others owe.
+  const net = sum(rows, (r) => Math.max(r.net, 0));
+  const inCredit = sum(rows, (r) => Math.max(-r.net, 0));
   const late = sum(rows, (r) => r.d31 + r.d61 + r.d90);
 
   return (
     <div className="space-y-4">
       <p className="text-ui text-fg-2">
-        As of today, {fmtDateLong(today)}, for {scope}, whatever dates are picked above. Each bill counts by its age
-        from the bill date. Credit is money received that is not tied to a live bill, such as a payment on a bill that was
-        later cancelled.
+        As of today, {fmtDateLong(today)}, for {scope}. Credit is money received that is not on a live bill.
       </p>
       <Figures
         items={[
           ["Owed to you", inr(net)],
           ["Of that, over 30 days old", inr(late)],
           ["Clients owing", rows.filter((r) => r.net > 0).length.toLocaleString("en-IN")],
+          ...(inCredit > 0.004 ? ([["Credit you hold for clients", inr(inCredit)]] as [string, string][]) : []),
         ]}
       />
       <ReportTable
@@ -219,7 +229,7 @@ function Owed({ data, today, scope, slug }: { data: ReportData; today: string; s
           { label: "61 to 90", kind: "money", value: (r) => r.d61, total: sum(rows, (r) => r.d61) },
           { label: "Over 90", kind: "money", value: (r) => r.d90, total: sum(rows, (r) => r.d90) },
           { label: "Less credit", kind: "money", value: (r) => r.credit, total: sum(rows, (r) => r.credit) },
-          { label: "Owed", kind: "money", value: (r) => r.net, total: net },
+          { label: "Owed", kind: "money", value: (r) => r.net, total: sum(rows, (r) => r.net) },
         ]}
       />
     </div>

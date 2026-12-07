@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { Executor } from "./availability";
+import { holdsRooms, type Executor } from "./availability";
 
 export type RoomCost = {
   hotelId: string;
@@ -24,7 +24,7 @@ export type RoomCost = {
     When both kinds cover the same night, sales are counted against the
     guaranteed rooms first, since those are paid for anyway.
 
-  "Sold" is counted from finalised bills, as everywhere else.
+  "Sold" is counted from issued bills and confirmed bookings, as everywhere else.
 */
 export async function roomCosts(ex: Executor, today: string, hotelId?: string): Promise<RoomCost[]> {
   const onlyHotel = hotelId ? sql`and rt.hotel_id = ${hotelId}` : sql``;
@@ -63,7 +63,7 @@ export async function roomCosts(ex: Executor, today: string, hotelId?: string): 
           from bill_lines l
           join bills bl on bl.id = l.bill_id
           where l.room_type_id = pn.room_type_id and l.kind = 'room'
-            and bl.status = 'final' and bl.is_sale
+            and ${holdsRooms(sql.raw("bl"))}
             and pn.night >= l.check_in and pn.night < l.check_in + l.nights
         ), 0) as sold
       from per_night pn

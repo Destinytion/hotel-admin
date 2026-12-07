@@ -10,3 +10,15 @@ export const COMPANY_COLORS = [
   "#5b3cb4",
   "#b3261e",
 ];
+
+/** What each colour is called, for people who hear the screen read out. */
+export const COLOR_NAMES: Record<string, string> = {
+  "#2f6f6a": "Teal",
+  "#9a4f2a": "Rust",
+  "#2c4f8f": "Blue",
+  "#7a5a16": "Olive",
+  "#8a3a4a": "Maroon",
+  "#3f4a5a": "Slate",
+  "#5b3cb4": "Violet",
+  "#b3261e": "Red",
+};

@@ -1,14 +1,15 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
-import { inr, isISODate, round2, todayISO } from "@/lib/format";
+import { inr, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity } from "@/server/activity";
 import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
-import { documentReceived } from "@/server/bookings";
+import { assertBookingFits, documentReceived } from "@/server/bookings";
+import { checkPaidOn } from "@/server/paid-on";
 import { PROFORMA_NOTE, QUOTATION_NOTE, asLayout, defaultSchedule, readSchedule, type Layout } from "@/lib/bill-document";
 
 /** The note a format starts with, from the user's own formats. */
@@ -33,7 +34,7 @@ export async function recordPayment(input: {
     if (!isUuid(input.billId)) throw new UserError("That bill could not be found.");
     const amount = round2(Number(input.amount));
     if (!Number.isFinite(amount) || amount <= 0) throw new UserError("Enter the amount received.");
-    if (!isISODate(input.paidOn)) throw new UserError("Pick the date the payment was received.");
+    checkPaidOn(input.paidOn, "Pick the date the payment was received.");
 
     const saved = await db.transaction(async (tx) => {
       const [bill] = await tx
@@ -53,6 +54,15 @@ export async function recordPayment(input: {
           .from(schema.bills)
           .where(and(eq(schema.bills.sourceBillId, bill.id), eq(schema.bills.isSale, true), eq(schema.bills.status, "final")));
         if (made) throw new UserError(`This was converted to ${made.number}. Record the payment there.`);
+        // This payment confirms the booking, which then holds its rooms: they must still be free.
+        try {
+          await assertBookingFits(tx, bill.id);
+        } catch (error) {
+          if (!(error instanceof UserError)) throw error;
+          throw new UserError(
+            `${error.message} Free the rooms first, then record the payment.`,
+          );
+        }
       }
       const outstanding = onDocument
         ? round2(Number(bill.total) - (await documentReceived(tx, bill.id)))
@@ -64,7 +74,8 @@ export async function recordPayment(input: {
         tx.select().from(schema.companies).where(eq(schema.companies.id, bill.companyId)),
         tx.select().from(schema.clients).where(eq(schema.clients.id, bill.clientId)),
       ]);
-      const receiptNumber = await issueReceiptNumber(tx, company, input.paidOn);
+      // Numbered in the year the receipt is issued, whatever the date the money came in.
+      const receiptNumber = await issueReceiptNumber(tx, company, todayISO());
       const [payment] = await tx
         .insert(schema.payments)
         .values({
@@ -222,10 +233,18 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
   const fromLayout = asLayout(fromFormat?.layout);
   const old = (bill.data ?? {}) as Record<string, unknown>;
   // Which document a revision replaces is its own; a copy never carries it on.
-  const { revises: _revises, revisedBy: _revisedBy, ...kept } = old;
+  const { revises: _revises, revisedBy: _revisedBy, replaces: _replaces, replacedBy: _replacedBy, ...kept } = old;
   void _revises;
   void _revisedBy;
-  const data: Record<string, unknown> = { ...kept, ...(revise ? { revises: bill.id } : {}) };
+  void _replaces;
+  void _replacedBy;
+  // An issued bill made again in another bill format (Non-GST to GST, say) is
+  // the same booking billed differently: issuing the new one cancels this one.
+  const replacing = !revise && bill.isSale && bill.status === "final" && isSale && formatId !== bill.formatId;
+  // A plain copy (the same format again, for another booking) starts fresh: it is
+  // not "made from" this one, so it never takes over its payments or its rooms.
+  const plainCopy = !revise && formatId === bill.formatId;
+  const data: Record<string, unknown> = { ...kept, ...(revise ? { revises: bill.id } : {}), ...(replacing ? { replaces: bill.id } : {}) };
   if (toLayout !== fromLayout) {
     const notes = typeof old.notes === "string" ? old.notes.trim() : "";
     if (!notes || fromLayout === "proforma" || fromLayout === "quotation") data.notes = starterNote(toLayout);
@@ -242,6 +261,25 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
     }
   }
 
+  // A second click while the first draft was still opening used to make a second
+  // draft. The same person asking again within the minute gets the one just made.
+  const [justMade] = await db
+    .select({ id: schema.bills.id })
+    .from(schema.bills)
+    .where(
+      and(
+        eq(schema.bills.status, "draft"),
+        eq(schema.bills.createdBy, user.id),
+        eq(schema.bills.formatId, formatId),
+        sql`${schema.bills.data}->>'madeFrom' = ${bill.id}`,
+        sql`${schema.bills.createdAt} > now() - interval '1 minute'`,
+        sql`${schema.bills.version} = 1`,
+      ),
+    )
+    .limit(1);
+  if (justMade) return { id: justMade.id };
+  data.madeFrom = bill.id;
+
   const newId = await db.transaction(async (tx) => {
     const [created] = await tx
       .insert(schema.bills)
@@ -255,7 +293,7 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
         subtotal: bill.subtotal,
         taxTotal: bill.taxTotal,
         total: bill.total,
-        sourceBillId: bill.id,
+        sourceBillId: plainCopy ? null : bill.id,
         createdBy: user.id,
         updatedBy: user.id,
       })

@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/session";
 import { addDays } from "@/lib/format";
 import { IMPORT_MAX_ROWS, type ImportKind } from "@/lib/import-fields";
 import { run, text, UserError } from "@/lib/result";
+import { cleanRegistration, validPhone } from "@/lib/bill-document";
 import { parseAmount, parseDate, parseDelimited, type DateOrder } from "@/lib/sheet";
 import { logActivity } from "@/server/activity";
 import type { Executor } from "@/server/availability";
@@ -104,6 +105,10 @@ async function planClients(ex: Executor, rows: ImportRow[]): Promise<ClientPlan[
       return { status: "error", message: `The email ${email} does not look right.` };
     }
     const phone = text(row.phone ?? "", 40);
+    if (!validPhone(phone)) return { status: "error", message: `The phone number "${phone}" does not look right.` };
+    const registration = cleanRegistration(text(row.registration ?? "", 200));
+    if (registration === null) return { status: "error", message: `"${text(row.registration ?? "", 200)}" is not a valid GSTIN.` };
+    if (/^[=+@]/.test(name)) return { status: "error", message: "The name starts with = or +, like a spreadsheet formula." };
     const clash =
       names.get(name.toLowerCase()) ??
       (digits(phone).length >= 8 ? phones.get(digits(phone)) : undefined) ??
@@ -129,7 +134,7 @@ async function planClients(ex: Executor, rows: ImportRow[]): Promise<ClientPlan[
         name,
         type: clientType(row.type ?? ""),
         address: text(row.address ?? ""),
-        registration: text(row.registration ?? "", 200),
+        registration,
         tags: [...new Set(text(row.tags ?? "", 400).split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 12),
         contact: contact.name || contact.phone || contact.email ? contact : null,
       },

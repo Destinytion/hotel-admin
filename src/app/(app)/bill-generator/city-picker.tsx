@@ -50,6 +50,13 @@ const cities = Object.entries(citiesByState)
   }))
   .sort((a, b) => a.label.localeCompare(b.label));
 
+/** "Indore, Madhya Pradesh" for a hotel's city typed as "Indore", when it is a city in the list. */
+export function placeForCity(city: string) {
+  const wanted = city.trim().toLowerCase();
+  if (!wanted) return "";
+  return cities.find((c) => c.label.toLowerCase().startsWith(`${wanted}, `))?.label ?? "";
+}
+
 export function CityPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");

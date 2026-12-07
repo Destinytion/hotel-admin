@@ -35,16 +35,16 @@ New-Item -ItemType Directory -Force $out | Out-Null
 # Logins each suite expects, and what else it needs.
 $owner = @(, @("Owner", "owner@example.com", "owner-pass-12345"))
 $plan = @{
-  "workflow"   = @{ users = $owner; args = { param($b) @($b, "owner@example.com", "owner-pass-12345", $today) } }
+  "workflow"   = @{ users = $owner; inventory = $true; args = { param($b) @($b, "owner@example.com", "owner-pass-12345", $today) } }
   "access"     = @{ users = @(); setup = "access-setup-code-2026"; args = { param($b) @($b, "access-setup-code-2026") } }
-  "items"      = @{ users = $owner; args = { param($b) @($b, $today) } }
+  "items"      = @{ users = $owner; inventory = $true; args = { param($b) @($b, $today) } }
   "formats"    = @{ users = $owner; seed = $true; args = { param($b) @($b, $today) } }
   "receipts"   = @{ users = $owner + @(, @("Second", "second@example.com", "second-pass-12345")); args = { param($b) @($b, $today) } }
-  "reports"    = @{ users = $owner; args = { param($b) @($b, $today) } }
-  "extras"     = @{ users = $owner; args = { param($b) @($b, $today) } }
+  "reports"    = @{ users = $owner; hotels = $true; args = { param($b) @($b, $today) } }
+  "extras"     = @{ users = $owner; hotels = $true; args = { param($b) @($b, $today) } }
   "zoho"       = @{ users = $owner; zoho = $true; args = { param($b) @($b) } }
-  "multi-user" = @{ users = @("Asha", "Bilal", "Chitra", "Dev" | ForEach-Object { , @($_, "$($_.ToLower())@example.com", "multi-user-pass-123") }); args = { param($b) @($b) } }
-  "flow"       = @{ users = $owner; seed = $true; script = "flow-dry-run"; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
+  "multi-user" = @{ inventory = $true; users = @("Asha", "Bilal", "Chitra", "Dev" | ForEach-Object { , @($_, "$($_.ToLower())@example.com", "multi-user-pass-123") }); args = { param($b) @($b) } }
+  "flow"       = @{ users = $owner; inventory = $true; seed = $true; script = "flow-dry-run"; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
 }
 
 if (-not $NoBuild) {
@@ -76,6 +76,10 @@ foreach ($suite in $Suites) {
   $env:BETTER_AUTH_URL = "http://localhost:$port"
   $env:BETTER_AUTH_SECRET = $secret
   $env:SETUP_CODE = if ($p.setup) { $p.setup } else { "" }
+  # Bills take typed rooms only, as live does. The suites that test rooms from Inventory switch that back on.
+  $env:INVENTORY_IN_BILLS = if ($p.inventory) { "1" } else { "" }
+  # Inventory, hotel payments and their reports are hidden on live. Suites that test them show them.
+  $env:INVENTORY_SCREEN = if ($p.inventory -or $p.hotels) { "1" } else { "" }
   if ($p.zoho) { $env:ZOHO_CLIENT_ID = "test-client"; $env:ZOHO_CLIENT_SECRET = "test-secret"; $env:ZOHO_ACCOUNTS_URL = "http://localhost:3200" }
   else { $env:ZOHO_CLIENT_ID = ""; $env:ZOHO_CLIENT_SECRET = ""; Remove-Item Env:ZOHO_ACCOUNTS_URL -ErrorAction SilentlyContinue }
   $app = Start-Process node -ArgumentList "node_modules/next/dist/bin/next", "start", "-p", "$port" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\$suite-server.log" -RedirectStandardError "$out\$suite-server.err"

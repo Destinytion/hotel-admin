@@ -371,14 +371,16 @@ export function gstinLine(value: string) {
  * transfer"). Typed once as charges, never again as booking details.
  */
 export function stayFromLines(lines: DocLine[]) {
-  const rooms = lines
+  // A line with nothing typed or picked yet says nothing about the stay.
+  const named = lines.filter((l) => l.description.split("\n")[0].trim());
+  const rooms = named
     .filter((l) => l.kind === "room")
     .map((l) => {
       const { name, details } = splitDescription(l);
       const extra = details.split("\n")[0].trim();
       return `${l.quantity} × ${name}${extra ? ` (${extra})` : ""}`;
     });
-  const extras = lines.filter((l) => l.kind === "other").map((l) => splitDescription(l).name);
+  const extras = named.filter((l) => l.kind === "other").map((l) => splitDescription(l).name);
   return { rooms: rooms.join("; "), extras: extras.join(", ") };
 }
 
@@ -483,6 +485,56 @@ export function billTotals(
         ? round2((subtotal * Math.min(Math.max(discountPercent, 0), 100)) / 100)
         : round2(Math.max(discount, 0));
   return { subtotal, tax, discount: off, total: round2(subtotal + tax - off) };
+}
+
+/**
+ * A GSTIN as it should be: 15 characters (state code, PAN, entity, Z, check
+ * character) with the right check character, so a typo is caught. Returns it
+ * in capitals without spaces, or null when it is not a valid GSTIN.
+ */
+export function cleanGstin(value: string): string | null {
+  const g = value.replace(/\s+/g, "").toUpperCase();
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g)) return null;
+  const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const product = chars.indexOf(g[i]) * (i % 2 === 0 ? 1 : 2);
+    sum += Math.floor(product / 36) + (product % 36);
+  }
+  return chars[(36 - (sum % 36)) % 36] === g[14] ? g : null;
+}
+
+/**
+ * The GSTIN box as typed. People also write "GSTIN: ..." in it, or a PAN with
+ * its label ("PAN ABCDE1234F"), which is kept as typed. Returns what to store,
+ * or null when it is neither.
+ */
+export function cleanRegistration(value: string): string | null {
+  const v = value.trim();
+  if (!v) return "";
+  if (/^(pan|reg)/i.test(v)) return v;
+  return cleanGstin(v.replace(/^gst(in)?\s*(no\.?|number)?\s*[:\-]*\s*/i, ""));
+}
+
+/** What to tell someone whose GSTIN did not pass. */
+export const GSTIN_HELP = "is not a valid GSTIN.";
+
+/** A phone number good enough to call or WhatsApp: 7 to 15 digits, with spaces, +, - or brackets allowed. */
+export function validPhone(value: string) {
+  const v = value.trim();
+  if (!v) return true;
+  const digits = v.replace(/\D/g, "");
+  return /^[0-9+\-\s()./,]+$/.test(v) && digits.length >= 7 && digits.length <= 15;
+}
+
+export const PHONE_HELP = "Check the phone number.";
+
+/** Members is usually a number. Words such as "38 students, 2 teachers" are fine; "-3" or "2.5" is a slip. Null when it is a slip. */
+export function cleanMembers(value: string): string | null {
+  const v = value.trim();
+  if (!v || !/^[-+]?[\d.,\s]+$/.test(v)) return v;
+  const count = Number(v.replace(/[,\s]/g, ""));
+  return Number.isInteger(count) && count >= 1 ? String(count) : null;
 }
 
 /**

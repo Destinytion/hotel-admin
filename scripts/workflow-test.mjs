@@ -211,8 +211,8 @@ try {
   record("save draft keeps the bill and reloads it", (await waitFor(hasText("Edit draft"))) && (await waitFor("document.querySelector('#line-1-qty')?.value === '2'")));
 
   await ready("#company");
-  await clickText("Finalise");
-  await clickText("Yes, finalise");
+  await clickText("Submit");
+  await clickText("Create bill");
   await waitFor("location.pathname.startsWith('/bills/')");
   await waitFor("/\\d{4}$/.test(document.querySelector('h1')?.textContent.trim() ?? '')");
   const number1 = await evaluate("document.querySelector('h1').textContent.trim()");
@@ -247,14 +247,14 @@ try {
   await waitFor(hasText("1 of 3 left for these nights."));
   await setInput(qtySel, "2");
   record("generator warns when asking for more than is left", await waitFor(hasText("Only 1 left for these nights.")));
-  await clickText("Finalise");
-  await clickText("Yes, finalise");
+  await clickText("Submit");
+  await clickText("Create bill");
   record("finalising an oversell is refused", (await waitFor(hasText("Only 1 left for Deluxe, Test Hotel, Goa"))) && (await pathname()) === "/bill-generator");
 
   // The Proforma Invoice is not a sale, like a quotation.
   await selectByText("#format", "Proforma Invoice");
-  await clickText("Finalise");
-  await clickText("Yes, finalise");
+  await clickText("Submit");
+  await clickText("Create proforma");
   await waitFor("location.pathname.startsWith('/bills/')");
   await waitFor("/\\d{4}$/.test(document.querySelector('h1')?.textContent.trim() ?? '')");
   const number2 = await evaluate("document.querySelector('h1').textContent.trim()");

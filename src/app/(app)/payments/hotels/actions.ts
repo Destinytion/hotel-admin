@@ -1,13 +1,14 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
-import { inr, isISODate, round2, todayISO } from "@/lib/format";
+import { inr, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity, userName } from "@/server/activity";
 import { roomCosts, type RoomCost } from "@/server/payables";
+import { checkPaidOn } from "@/server/paid-on";
 
 export type HotelPaymentInput = {
   hotelId: string;
@@ -18,6 +19,8 @@ export type HotelPaymentInput = {
   mode: string;
   reference: string;
   notes: string;
+  /** Set after the person was told this is more than the hotel is owed and saved again. */
+  overOk?: boolean;
 };
 
 export type HotelDetail = {
@@ -36,18 +39,36 @@ export type HotelDetail = {
 };
 
 export async function recordHotelPayment(input: HotelPaymentInput) {
-  return run(async () => {
+  // Returns { ask } instead of saving when the amount is more than the hotel is owed and that was not confirmed yet.
+  return run(async (): Promise<{ ask: string } | null> => {
     const user = await requireUser();
     if (!isUuid(input.hotelId)) throw new UserError("Pick the hotel you paid.");
     if (input.companyId && !isUuid(input.companyId)) throw new UserError("Pick the company that paid.");
     const amount = round2(Number(input.amount));
     if (!Number.isFinite(amount) || amount <= 0) throw new UserError("Enter the amount paid.");
     if (amount > 100_000_000) throw new UserError("That amount is too large.");
-    if (!isISODate(input.paidOn)) throw new UserError("Pick the date it was paid.");
+    checkPaidOn(input.paidOn, "Pick the date it was paid.");
 
-    await db.transaction(async (tx) => {
+    const ask = await db.transaction(async (tx) => {
       const [hotel] = await tx.select().from(schema.hotels).where(eq(schema.hotels.id, input.hotelId));
       if (!hotel) throw new UserError("That hotel could not be found.");
+      // More than the hotel is owed is most often a slip (an extra digit). A deposit
+      // paid before the rooms are entered is real, so it is asked about, not refused.
+      if (!input.overOk) {
+        const [costs, [paid]] = await Promise.all([
+          roomCosts(tx, todayISO(), hotel.id),
+          tx
+            .select({ total: sql<number>`coalesce(sum(${schema.hotelPayments.amount}), 0)::float8` })
+            .from(schema.hotelPayments)
+            .where(and(eq(schema.hotelPayments.hotelId, hotel.id), eq(schema.hotelPayments.status, "active"))),
+        ]);
+        const left = round2(costs.reduce((sum, c) => sum + c.owed, 0) - (paid?.total ?? 0));
+        if (amount > left + 0.004) {
+          return left > 0.004
+            ? `${hotel.name} is owed only ${inr(left)}. Press Save again to pay ${inr(amount)}.`
+            : `${hotel.name} is owed nothing now. Press Save again to pay ${inr(amount)}.`;
+        }
+      }
       const [payment] = await tx
         .insert(schema.hotelPayments)
         .values({
@@ -69,7 +90,9 @@ export async function recordHotelPayment(input: HotelPaymentInput) {
         summary: `a payment of ${inr(amount)} to ${hotel.name}`,
         detail: { hotelId: hotel.id, amount },
       });
+      return null;
     });
+    if (ask) return { ask };
 
     refresh();
     return null;

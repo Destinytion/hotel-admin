@@ -4,8 +4,11 @@ import { CommandPalette } from "@/components/command-palette";
 import { Brand, DefaultBrand } from "@/components/brand";
 import { MobileTabs, Sidebar } from "@/components/shell";
 import { UserMenu } from "@/components/user-menu";
+import { inventoryScreen } from "@/lib/features";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  // Hidden for now, unless switched on.
+  const inventory = inventoryScreen();
   return (
     <>
       {/*
@@ -22,6 +25,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         }
       >
         <Sidebar
+          inventory={inventory}
           brandSlot={
             <Suspense fallback={<DefaultBrand />}>
               <Brand />
@@ -45,10 +49,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           />
         }
       >
-        <MobileTabs />
+        <MobileTabs inventory={inventory} />
       </Suspense>
       <AutoRefresh />
-      <CommandPalette />
+      <CommandPalette inventory={inventory} />
     </>
   );
 }

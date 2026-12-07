@@ -1,9 +1,14 @@
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const rupees = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
+const rupees = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+const withPaise = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** ₹1,25,000 with Indian digit grouping. Paise are shown only when present. Negative: -₹2,000. */
-export const inr = (n: number) => (n < 0 ? `-₹${rupees.format(-n)}` : `₹${rupees.format(n)}`);
+/** ₹1,25,000 with Indian digit grouping. Paise are shown only when present, and then as two digits: ₹6,303.50. Negative: -₹2,000. */
+export const inr = (n: number) => {
+  const paise = Math.round(Math.abs(n) * 100);
+  const text = (paise % 100 === 0 ? rupees : withPaise).format(paise / 100);
+  return n < 0 && paise > 0 ? `-₹${text}` : `₹${text}`;
+};
 
 const utc = (iso: string) => new Date(`${iso}T00:00:00Z`);
 

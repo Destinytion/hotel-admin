@@ -25,6 +25,7 @@ async function ClientsContent({ searchParams }: { searchParams: SearchParams }) 
     contact_phone: string;
     contact_email: string;
     outstanding: number;
+    can_delete: boolean;
     last_activity: string;
     version: number;
     changed_by: string;
@@ -43,6 +44,8 @@ async function ClientsContent({ searchParams }: { searchParams: SearchParams }) 
         from client_contacts cc where cc.client_id = c.id
       ), '[]'::jsonb) as contacts,
       (coalesce(b.billed, 0) - coalesce(p.paid, 0))::float8 as outstanding,
+      (not exists (select 1 from bills x where x.client_id = c.id)
+        and not exists (select 1 from payments y where y.client_id = c.id)) as can_delete,
       (greatest(c.updated_at, b.last, p.last, n.last) at time zone 'Asia/Kolkata')::date::text as last_activity
     from clients c
     left join users cu on cu.id = c.updated_by
@@ -78,6 +81,7 @@ async function ClientsContent({ searchParams }: { searchParams: SearchParams }) 
     contactEmail: r.contact_email,
     contacts: r.contacts,
     outstanding: r.outstanding,
+    canDelete: r.can_delete,
     lastActivity: r.last_activity,
     version: r.version,
     changedBy: r.changed_by,

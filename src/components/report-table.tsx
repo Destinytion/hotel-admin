@@ -36,7 +36,14 @@ export function ReportTable<T>({
   rowKey,
   filename,
   empty,
+  card,
 }: {
+  /**
+   * On a phone a wide table runs off the screen, so each row is shown as a
+   * card there: its first column as the name, the others as "label, value"
+   * lines. Give this to lay the card out another way.
+   */
+  card?: (row: T) => ReactNode;
   id: string;
   title: string;
   note?: ReactNode;
@@ -56,7 +63,7 @@ export function ReportTable<T>({
   }
 
   return (
-    <section data-report={id} className="rounded-lg border border-line">
+    <section data-report={id} className="min-w-0 rounded-lg border border-line">
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2.5">
         <div className="min-w-0 flex-1">
           <h2 className="text-body font-semibold text-fg">{title}</h2>
@@ -71,7 +78,8 @@ export function ReportTable<T>({
       {rows.length === 0 ? (
         <p className="px-4 py-4 text-body text-fg-2">{empty}</p>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full border-collapse text-body">
             <thead>
               <tr className="bg-canvas text-left text-ui text-fg-3">
@@ -119,6 +127,52 @@ export function ReportTable<T>({
             ) : null}
           </table>
         </div>
+        <div className="md:hidden" data-cards>
+          <ul className="divide-y divide-line">
+            {rows.map((row) => (
+              <li key={rowKey(row)} className="px-4 py-3">
+                {card ? (
+                  card(row)
+                ) : (
+                  <>
+                    <div className="text-body font-medium text-fg">
+                      {columns[0].display ? columns[0].display(row) : show(columns[0].value(row), columns[0].kind)}
+                    </div>
+                    <dl className="mt-1 space-y-0.5 text-ui">
+                      {columns.slice(1).map((c, i, rest) => {
+                        const value = c.value(row);
+                        // Empty and zero figures are left out, except the last one, which is the figure the table is about.
+                        if (i < rest.length - 1 && (value === null || value === undefined || value === "" || value === 0)) return null;
+                        return (
+                          <div key={c.label} className="flex items-baseline justify-between gap-4">
+                            <dt className="text-fg-3">{c.label}</dt>
+                            <dd className={cx("text-right text-fg", right(c) && "tabular-nums", i === rest.length - 1 && "font-medium")}>
+                              {c.display ? c.display(row) : show(value, c.kind)}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {hasTotals ? (
+            <dl className="space-y-0.5 border-t border-line-strong bg-canvas px-4 py-2 text-ui">
+              <dt className="text-body font-semibold text-fg">Total</dt>
+              {columns
+                .filter((c) => c.total !== undefined && c.total !== "")
+                .map((c) => (
+                  <div key={c.label} className="flex items-baseline justify-between gap-4">
+                    <dt className="text-fg-3">{c.label}</dt>
+                    <dd className="text-right font-medium text-fg tabular-nums">{show(c.total, c.kind)}</dd>
+                  </div>
+                ))}
+            </dl>
+          ) : null}
+        </div>
+        </>
       )}
     </section>
   );

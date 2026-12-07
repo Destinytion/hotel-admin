@@ -7,6 +7,7 @@ import { isUuid } from "@/lib/result";
 import { ListSkeleton, PageHeader } from "@/components/ui";
 import { ReportFilters } from "@/components/report-filters";
 import { LinkTabs, PAYMENT_TABS } from "@/components/tabs";
+import { inventoryScreen } from "@/lib/features";
 import { PaymentsClient, type PaymentRow } from "./payments-client";
 
 export const metadata = { title: "Payments | Hotel Admin" };
@@ -129,9 +130,9 @@ export default function PaymentsPage({ searchParams }: { searchParams: SearchPar
     <>
       <PageHeader
         title="Payments"
-        description="Money received from clients, across both companies. Every payment has a PDF receipt."
+        description="Money received from clients."
       />
-      <LinkTabs label="Payments" current="/payments" tabs={PAYMENT_TABS} />
+      {inventoryScreen() ? <LinkTabs label="Payments" current="/payments" tabs={PAYMENT_TABS} /> : null}
       <Suspense fallback={<ListSkeleton />}>
         <PaymentsContent searchParams={searchParams} />
       </Suspense>

@@ -6,7 +6,8 @@ import { requireUser } from "@/lib/session";
 import { addDays, dayName, fmtDate, fmtDateLong, inr, round2, todayISO } from "@/lib/format";
 import { ListSkeleton, cx } from "@/components/ui";
 import { planStatus, readSchedule } from "@/lib/bill-document";
-import { nights } from "@/server/availability";
+import { invoicedFrom, nights } from "@/server/availability";
+import { inventoryScreen } from "@/lib/features";
 import { roomCosts } from "@/server/payables";
 import { SearchButton } from "@/components/command-palette";
 import {
@@ -79,6 +80,8 @@ type Todo = {
 
 async function HomeContent() {
   const me = await requireUser();
+  // Hotels and rooms held are hidden for now, unless switched on.
+  const hotelsShown = inventoryScreen();
   const today = todayISO();
   const monthStart = `${today.slice(0, 8)}01`;
   const weekEnd = addDays(today, 6);
@@ -95,7 +98,7 @@ async function HomeContent() {
         from bills d
         cross join lateral (select coalesce(sum(q.amount), 0) as amount from payments q where q.for_bill_id = d.id and q.status = 'active') got
         where d.status = 'final' and not d.is_sale and got.amount > 0
-          and not exists (select 1 from bills ch where ch.source_bill_id = d.id and ch.is_sale and ch.status = 'final')
+          and not ${invoicedFrom(sql.raw("d"))}
       )
       select
         (coalesce((select sum(due) from open where due > 0.004), 0) + coalesce((select sum(due) from booked where due > 0.004), 0))::float8 as to_collect,
@@ -206,8 +209,9 @@ async function HomeContent() {
       order by n.follow_up_on
       limit 4
     `),
-    db.execute<{ id: string; client: string; format: string; total: number; age: number }>(sql`
+    db.execute<{ id: string; client: string; format: string; total: number; age: number; team: string | null }>(sql`
       select b.id, coalesce(nullif(b.data->'billTo'->>'name', ''), c.name) as client, f.name as format,
+        coalesce(nullif(b.data->'details'->>'bookingRef', ''), nullif(b.data->'details'->>'eventName', '')) as team,
         b.total::float8 as total, (${today}::date - (b.updated_at at time zone 'Asia/Kolkata')::date)::int as age
       from bills b
       join clients c on c.id = b.client_id
@@ -248,7 +252,7 @@ async function HomeContent() {
       ) pc on true
       cross join lateral (select coalesce(sum(q.amount), 0) as amount from payments q where q.for_bill_id = b.id and q.status = 'active') got
       where b.status = 'final' and not b.is_sale and got.amount > 0
-        and not exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.is_sale and ch.status = 'final')
+        and not ${invoicedFrom(sql.raw("b"))}
     `),
   ]);
 
@@ -361,7 +365,11 @@ async function HomeContent() {
           <b>{f.client}</b>: {f.body}
         </>
       ),
-      sub: f.follow_up_on < today ? `Was due ${fmtDate(f.follow_up_on)}` : "Due today",
+      // An old one says its year: "Was due 01 Jan 2020".
+      sub:
+        f.follow_up_on < today
+          ? `Was due ${f.follow_up_on.slice(0, 4) === today.slice(0, 4) ? fmtDate(f.follow_up_on) : fmtDateLong(f.follow_up_on)}`
+          : "Due today",
       action: f.phone ? { label: "Call", href: `tel:${f.phone.replace(/[^\d+]/g, "")}` } : { label: "Open client", href: "/clients" },
       noteId: f.id,
     });
@@ -388,7 +396,7 @@ async function HomeContent() {
     });
   }
   for (const b of unpaid.rows.filter((b) => b.age <= 30)) todos.push(latePay(b));
-  for (const r of releases) {
+  for (const r of hotelsShown ? releases : []) {
     todos.push({
       key: `release-${r.id}`,
       kind: "release",
@@ -410,7 +418,10 @@ async function HomeContent() {
           {d.format} for <b>{d.client}</b> is not sent yet
         </>
       ),
-      sub: d.age <= 0 ? "Started today" : d.age === 1 ? "Last changed yesterday" : `Last changed ${d.age} days ago`,
+      // The team and the amount tell apart two drafts for the same client.
+      sub: [d.team, d.total > 0 ? inr(d.total) : "", d.age <= 0 ? "Started today" : d.age === 1 ? "Last changed yesterday" : `Last changed ${d.age} days ago`]
+        .filter(Boolean)
+        .join(" · "),
       action: { label: "Continue", href: `/bill-generator?bill=${d.id}` },
     });
   }
@@ -466,7 +477,7 @@ async function HomeContent() {
       </header>
 
       {/* Money */}
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className={cx("grid gap-3", hotelsShown ? "md:grid-cols-3" : "md:grid-cols-2")}>
         <Link href="/bills" className={cx(card, "transition-colors duration-150 hover:bg-sunken")}>
           <span className="flex items-center gap-2 text-ui font-medium text-fg-2">
             <span className="grid size-7 place-items-center rounded-full bg-warn-soft text-warn" aria-hidden>
@@ -508,6 +519,7 @@ async function HomeContent() {
             <span className="block text-ui text-fg-3">Nothing billed yet this month</span>
           )}
         </Link>
+        {hotelsShown ? (
         <Link href="/payments/hotels" className={cx(card, "transition-colors duration-150 hover:bg-sunken")}>
           <span className="flex items-center gap-2 text-ui font-medium text-fg-2">
             <span className="grid size-7 place-items-center rounded-full bg-accent-soft text-accent" aria-hidden>
@@ -520,6 +532,7 @@ async function HomeContent() {
             {hotelBalances.length ? `${hotelBalances.length} hotel${hotelBalances.length > 1 ? "s" : ""}` : "Nothing owed to hotels"}
           </span>
         </Link>
+        ) : null}
       </div>
 
       {/* This week's arrivals */}
@@ -655,26 +668,6 @@ export default function HomePage() {
         <HomeContent />
       </Suspense>
 
-      {/* On a phone the bottom bar has room for five screens; the rest are here. */}
-      <nav aria-label="More" className="px-4 pb-6 md:hidden">
-        <h2 className="mb-2 text-ui font-semibold text-fg-3">More</h2>
-        <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-          {[
-            ["/payments", "Payments"],
-            ["/payments/hotels", "Payments to hotels"],
-            ["/reports", "Reports"],
-            ["/import", "Import from a spreadsheet"],
-            ["/activity", "Activity"],
-            ["/settings", "Settings"],
-          ].map(([href, label]) => (
-            <li key={href}>
-              <Link href={href} className="flex h-12 items-center px-4 text-body text-fg">
-                {label}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
     </div>
   );
 }

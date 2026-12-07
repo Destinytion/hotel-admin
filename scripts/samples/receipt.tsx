@@ -6,17 +6,10 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { planStatus } from "@/lib/bill-document";
 import { renderReceiptPdf } from "@/server/receipt-pdf";
 
 const out = process.argv[2] ?? ".";
 const picture = (file: string) => ({ data: readFileSync(path.join("seed", file)), mime: "image/png" });
-
-const schedule = [
-  { label: "1st Installment", amount: 7000, due: "For the confirmation of your booking", dueOn: "" },
-  { label: "2nd Installment", amount: 62920, due: "", dueOn: "2026-12-03" },
-  { label: "3rd Installment", amount: 130000, due: "At the time of check-in", dueOn: "" },
-];
 
 void (async () => {
   const pdf = await renderReceiptPdf(
@@ -37,7 +30,7 @@ void (async () => {
       contact: { email: "destinytionhospitalityandevent@gmail.com", phone: "" },
       teamName: "",
       uses: [],
-      plan: planStatus(schedule, 7000, "2026-11-25"),
+      onBooking: true,
       bill: { title: "Quotation", number: "DHE/Q/26-27/0001", date: "2026-11-20", total: 199920, receivedToDate: 7000 },
     },
     { logo: picture("destinytion-logo.png"), stamp: picture("destinytion-stamp.png") },

@@ -19,14 +19,19 @@ import {
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { ConflictNotice, useEvery } from "@/components/live";
 import {
+  GSTIN_HELP,
+  PHONE_HELP,
   PROFORMA_NOTE,
   QUOTATION_NOTE,
   billTotals,
+  cleanMembers,
+  cleanRegistration,
   defaultSchedule,
   emptyDetails,
   gstinOptional,
   hasField,
   stayDays,
+  validPhone,
   type BookingDetails,
   type DocClient,
   type FormatField,
@@ -36,7 +41,7 @@ import {
 import { addDays, fmtDate, inr, isISODate, round2 } from "@/lib/format";
 import type { StayAvailability } from "@/server/availability";
 import { checkAvailability, deleteDraft, saveBill } from "./actions";
-import { CityPicker } from "./city-picker";
+import { CityPicker, placeForCity } from "./city-picker";
 
 export type Options = {
   companies: {
@@ -105,6 +110,8 @@ export type Draft = {
   details: BookingDetails;
   /** Quotation: the payment schedule. */
   schedule: ScheduleRow[];
+  /** The number of the issued bill this draft replaces: finalising cancels that one. */
+  replacesNumber?: string | null;
   lines: Line[];
   availability: Record<number, StayAvailability>;
 };
@@ -156,6 +163,13 @@ const toNumber = (v: string) => {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? n : 0;
 };
+
+/** A percentage typed in a box: never more than 100. */
+const toPercent = (v: string) => Math.min(toNumber(v), 100);
+
+/** A rate far from the room's usual price is most often a slip of the keyboard: 10 times more, or a tenth. */
+const oddRate = (rate: number, usual: number | null | undefined) =>
+  Boolean(usual && usual > 0 && rate > 0 && (rate >= usual * 10 || rate <= usual / 10));
 
 type Props = {
   options: Options;
@@ -259,6 +273,8 @@ function GeneratorForm({
 
   const stay = stayDays(details.checkIn, details.checkOut);
   const quote = layout === "quotation";
+  /** What this document is called on its buttons: "Create bill", "Create quotation". */
+  const docWord = quote ? "quotation" : layout === "proforma" ? "proforma" : "bill";
   const scheduled = round2(schedule.reduce((sum, r) => sum + (r.amount || 0), 0));
 
   function setScheduleRow(index: number, patch: Partial<ScheduleRow>) {
@@ -338,10 +354,24 @@ function GeneratorForm({
     if (next.kind !== "room" || next.manual) return;
     // Sharing and meals do not change what is available.
     if (Object.keys(patch).every((k) => k === "extra")) return;
-    // The first room picked names the hotel in the booking details, if not typed yet.
-    if (patch.roomTypeId && !details.hotelName) {
+    // The room picked names the hotel in the booking details, unless a different name was typed there.
+    // Picking a room at another hotel changes it too, so the two never disagree.
+    if (patch.roomTypeId) {
+      const hotelOf = (id: string) => {
+        const r = options.rooms.find((x) => x.id === id);
+        return r ? [r.hotel, r.city].filter(Boolean).join(", ") : "";
+      };
       const room = options.rooms.find((r) => r.id === patch.roomTypeId);
-      if (room) setDetails((d) => (d.hotelName ? d : { ...d, hotelName: [room.hotel, room.city].filter(Boolean).join(", ") }));
+      const before = hotelOf(line.roomTypeId);
+      if (room) {
+        // The stay is where the hotel is: that is the place of supply, when the format has one.
+        const place = has("placeOfSupply") ? placeForCity(room.city) || room.city.trim() : "";
+        setDetails((d) => ({
+          ...d,
+          hotelName: !d.hotelName || d.hotelName === before ? hotelOf(room.id) : d.hotelName,
+          placeOfSupply: d.placeOfSupply || place,
+        }));
+      }
     }
 
     // Picking a room or date asks for the inventory price. The request stays
@@ -355,7 +385,7 @@ function GeneratorForm({
       setAvailability((a) => ({ ...a, [line.id]: undefined }));
       return;
     }
-    const result = await checkAvailability(next.roomTypeId, next.checkIn, next.nights);
+    const result = await checkAvailability(next.roomTypeId, next.checkIn, next.nights, billId);
     if (requestNo.current[line.id] !== request || !result.ok) return;
     setAvailability((a) => ({ ...a, [line.id]: result.data }));
     if (wantPrice.current[line.id] && result.data.price !== null) {
@@ -397,12 +427,12 @@ function GeneratorForm({
     for (const line of lines) {
       if (line.kind !== "room" || line.manual || !line.roomTypeId || !isISODate(line.checkIn) || line.nights < 1) continue;
       const request = (requestNo.current[line.id] = (requestNo.current[line.id] ?? 0) + 1);
-      void checkAvailability(line.roomTypeId, line.checkIn, line.nights).then((result) => {
+      void checkAvailability(line.roomTypeId, line.checkIn, line.nights, billId).then((result) => {
         if (requestNo.current[line.id] !== request || !result.ok) return;
         setAvailability((a) => ({ ...a, [line.id]: result.data }));
       });
     }
-  }, [lines]);
+  }, [lines, billId]);
   useEvery(15, recheck);
 
   // Someone else saved this same draft after it was opened here.
@@ -436,6 +466,61 @@ function GeneratorForm({
     })),
   });
 
+  /** What stops this bill being finalised, with the box to fix it in. Checked before the "Yes, finalise" question. */
+  function firstProblem(): { message: string; field: string } | null {
+    if (!billTo.name.trim()) return { message: "Type who the bill is to.", field: "client" };
+    if (!validPhone(billTo.phone)) return { message: PHONE_HELP, field: "bt-phone" };
+    const gstinShown = has("clientGstin") || (gstinOptional(layout) && showGstin);
+    if (gstinShown && billTo.registration.trim() && cleanRegistration(billTo.registration) === null) {
+      return { message: `"${billTo.registration.trim()}" ${GSTIN_HELP}`, field: "bt-gstin" };
+    }
+    if (!isISODate(billDate)) return { message: "Pick the bill date.", field: "billDate" };
+    if (layout === "gst" && !details.placeOfSupply.trim()) {
+      return { message: "Pick the city.", field: "d-city" };
+    }
+    if (details.checkIn && details.checkOut && details.checkOut <= details.checkIn) {
+      return { message: "Check-out must be after check-in.", field: "d-out" };
+    }
+    if (cleanMembers(details.members) === null) return { message: "Members must be a whole number, 1 or more.", field: "d-members" };
+    if (!lines.length) return { message: "Add at least one item.", field: "" };
+    for (const [i, l] of lines.entries()) {
+      const where = `Item ${i + 1}`;
+      const box = `line-${l.id}`;
+      if (l.kind === "room" && !l.manual && !l.roomTypeId) return { message: `${where}: pick a room.`, field: `${box}-room` };
+      if (l.kind === "room" && l.manual && !l.description.trim()) return { message: `${where}: type the room and hotel.`, field: `${box}-desc` };
+      if (l.kind !== "room" && !l.description.trim()) return { message: `${where}: describe what this item is.`, field: `${box}-desc` };
+      if (!(l.quantity > 0)) {
+        return { message: `${where}: enter ${l.kind === "room" ? "how many rooms" : "a quantity"}, 1 or more.`, field: `${box}-qty` };
+      }
+      if (!(l.nights >= 1)) {
+        return { message: `${where}: ${l.kind === "room" ? "nights" : "days"} must be 1 or more.`, field: l.kind === "room" ? `${box}-nights` : `${box}-days` };
+      }
+    }
+    if (quote && scheduled > total + 0.004) {
+      return {
+        message: `Instalments (${inr(scheduled)}) are more than the total (${inr(total)}).`,
+        field: "sch-0-amount",
+      };
+    }
+    return null;
+  }
+
+  function askToFinalise() {
+    const problem = firstProblem();
+    if (!problem) return setConfirming(true);
+    setError(problem.message);
+    setView("edit");
+    // After the form is back on screen (on a phone it may have been showing the preview).
+    requestAnimationFrame(() => {
+      const box = problem.field ? document.getElementById(problem.field) : null;
+      box?.scrollIntoView({ block: "center", behavior: "smooth" });
+      box?.focus({ preventScroll: true });
+    });
+  }
+
+  // Rooms whose rate is far from the price in the inventory: asked about before finalising.
+  const oddRates = lines.filter((l) => l.kind === "room" && !l.manual && oddRate(l.rate, availability[l.id]?.price));
+
   async function save(finalise: boolean) {
     setPending(true);
     setError("");
@@ -451,7 +536,6 @@ function GeneratorForm({
       return setError(result.error);
     }
     setVersion(result.data.version);
-    setPending(false);
     clearAutosave();
     setDirty(false);
 
@@ -463,9 +547,11 @@ function GeneratorForm({
       setDetails(emptyDetails());
       setDiscount(0);
       setAvailability({});
+      // Stays busy until the bill's page opens, so a second click cannot start anything.
       router.push(`/bills/${result.data.id}`);
       return;
     }
+    setPending(false);
     setSaved("Draft saved.");
     if (!billId) {
       setBillId(result.data.id);
@@ -566,7 +652,7 @@ function GeneratorForm({
     lines: lines.map((l) => ({
       key: l.id,
       kind: l.kind,
-      description: savedDescription(l, options.rooms.find((r) => r.id === l.roomTypeId)?.label ?? "Pick a room"),
+      description: savedDescription(l, options.rooms.find((r) => r.id === l.roomTypeId)?.label ?? ""),
       checkIn: l.checkIn,
       nights: l.nights,
       quantity: l.quantity,
@@ -643,8 +729,8 @@ function GeneratorForm({
             ) : null}
             {offerRestore ? (
               <div role="status" data-autosave className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-sunken px-3 py-2">
-                <p className="mr-auto text-body text-fg">You have an unsaved bill from earlier on this device.</p>
-                <Button onClick={restoreAutosave}>Bring it back</Button>
+                <p className="mr-auto text-body text-fg">Unsaved bill found.</p>
+                <Button onClick={restoreAutosave}>Restore</Button>
                 <Button variant="ghost" onClick={discardAutosave}>
                   Discard
                 </Button>
@@ -720,10 +806,10 @@ function GeneratorForm({
                           </button>
                         </span>
                       ))}
-                      ? Otherwise a new client is added.
+                      ?
                     </p>
                   ) : billTo.name.trim() && !matched ? (
-                    <p className="text-ui text-fg-3">New client. Added to Clients when the bill is saved.</p>
+                    <p className="text-ui text-fg-3">New client</p>
                   ) : null}
                 </Field>
                 <Field label="Address" htmlFor="bt-address" className="sm:col-span-2">
@@ -741,7 +827,7 @@ function GeneratorForm({
                       }}
                       className="size-4 accent-ink"
                     />
-                    Show GSTIN on this {quote ? "quotation" : "bill"}, yours and the client&rsquo;s
+                    Show GSTIN on this {quote ? "quotation" : "bill"}
                   </label>
                 ) : null}
                 {has("clientGstin") || (gstinOptional(layout) && showGstin) ? (
@@ -749,7 +835,7 @@ function GeneratorForm({
                     <Input id="bt-gstin" value={billTo.registration} placeholder="If they have one" onChange={(e) => setBillToField({ registration: e.target.value })} />
                   </Field>
                 ) : null}
-                <Field label="Phone, for WhatsApp" htmlFor="bt-phone">
+                <Field label="WhatsApp number" htmlFor="bt-phone">
                   <Input
                     id="bt-phone"
                     type="tel"
@@ -781,7 +867,7 @@ function GeneratorForm({
                       list="team-names"
                       autoComplete="off"
                       value={details.bookingRef}
-                      placeholder={layout === "gst" ? "Team, or a booking reference" : "Team or person"}
+                      placeholder={layout === "gst" ? "Team or reference" : "Team or person"}
                       onChange={(e) => setDetail({ bookingRef: e.target.value })}
                     />
                     <datalist id="team-names">
@@ -827,8 +913,7 @@ function GeneratorForm({
               </h2>
               {lines.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-line-strong px-4 py-5 text-center text-body text-fg-2">
-                  Add the rooms (with their sharing) and anything else you are charging for, such as food or transport.
-                  The booking details on the bill are filled in from these.
+                  Add rooms, food, transport or anything else you charge for.
                 </p>
               ) : (
                 <ul className="space-y-3">
@@ -859,7 +944,7 @@ function GeneratorForm({
                 ) : null}
                 <Button variant="ghost" onClick={() => addLine("room", true)}>
                   <Plus size={16} weight="bold" />
-                  {options.rooms.length ? "Room not in your inventory" : "Add room"}
+                  {options.rooms.length ? "Other room" : "Add room"}
                 </Button>
               </div>
             </section>
@@ -868,7 +953,7 @@ function GeneratorForm({
             {has("tax") || has("discount") || has("notes") || notes || noteOpen ? (
               <section aria-label="Tax and notes" className="grid gap-4 sm:grid-cols-2">
                 {has("tax") ? (
-                  <Field label={layout === "gst" ? "GST %, split into CGST and SGST" : "GST %"} htmlFor="tax">
+                  <Field label="GST %" htmlFor="tax">
                     <Input
                       id="tax"
                       type="number"
@@ -880,7 +965,7 @@ function GeneratorForm({
                       placeholder="0"
                       onChange={(e) => {
                         touch();
-                        setTaxPercent(toNumber(e.target.value));
+                        setTaxPercent(toPercent(e.target.value));
                       }}
                       className="tabular-nums"
                     />
@@ -890,7 +975,13 @@ function GeneratorForm({
                   <Field
                     label="Discount"
                     htmlFor="discount"
-                    hint={discountMode === "percent" && discountShown > 0 ? `${inr(discountShown)} off the subtotal` : undefined}
+                    hint={
+                      discountMode === "percent" && discountShown > 0
+                        ? `${inr(discountShown)} off the subtotal`
+                        : discountMode === "amount" && discount > subtotal + tax
+                          ? "More than the bill. Type a smaller amount."
+                          : undefined
+                    }
                   >
                     <div className="flex gap-2">
                       <Input
@@ -904,7 +995,7 @@ function GeneratorForm({
                         placeholder="0"
                         onChange={(e) => {
                           touch();
-                          setDiscount(toNumber(e.target.value));
+                          setDiscount(discountMode === "percent" ? toPercent(e.target.value) : round2(toNumber(e.target.value)));
                         }}
                         className="tabular-nums"
                       />
@@ -919,6 +1010,8 @@ function GeneratorForm({
                             onClick={() => {
                               touch();
                               setDiscountMode(m);
+                              // 250 rupees does not become 250%.
+                              if (m === "percent") setDiscount((d) => Math.min(d, 100));
                             }}
                             className={cx(
                               "h-10 w-10 rounded text-body font-medium transition-colors duration-150 md:h-8",
@@ -935,7 +1028,7 @@ function GeneratorForm({
                 {has("notes") || notes || noteOpen ? (
                   <Field
                     label={
-                      quote ? "Letter, printed under To" : layout === "proforma" ? "Payment note, printed above the bank details" : "Note on the bill"
+                      quote ? "Letter" : layout === "proforma" ? "Payment note" : "Note"
                     }
                     htmlFor="notes"
                     className="sm:col-span-2"
@@ -961,18 +1054,18 @@ function GeneratorForm({
 
             {/* 6. Quotation: when each part is paid, and who signs it */}
             {has("schedule") ? (
-              <section aria-labelledby="schedule-heading" className="space-y-3">
+              <section aria-labelledby="schedule-heading" className="@container space-y-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h2 id="schedule-heading" className="text-body font-semibold text-fg">
                     Payment schedule
                   </h2>
                   <p data-schedule-sum className={cx("text-ui tabular-nums", scheduled > 0 && Math.abs(scheduled - total) > 0.004 ? "font-medium text-bad" : "text-fg-3")}>
-                    {scheduled > 0 ? `Adds up to ${inr(scheduled)} of ${inr(total)}` : "Amounts are optional"}
+                    {scheduled > 0 ? `${inr(scheduled)} of ${inr(total)}` : ""}
                   </p>
                 </div>
                 <ul className="space-y-2">
                   {schedule.map((r, i) => (
-                    <li key={i} data-schedule-row className="grid grid-cols-[minmax(0,1fr)_110px_36px] gap-2 sm:grid-cols-[minmax(0,1fr)_110px_150px_minmax(0,1.2fr)_36px] sm:items-end">
+                    <li key={i} data-schedule-row className="border-b border-line pb-3 last:border-0 @2xl:border-0 @2xl:pb-0 grid grid-cols-[minmax(0,1fr)_110px_36px] gap-2 @2xl:grid-cols-[minmax(0,1fr)_110px_180px_minmax(0,1.2fr)_36px] @2xl:items-end">
                       <Field label={i === 0 ? "Instalment" : ""} htmlFor={`sch-${i}-label`}>
                         <Input id={`sch-${i}-label`} aria-label="Instalment" value={r.label} onChange={(e) => setScheduleRow(i, { label: e.target.value })} />
                       </Field>
@@ -991,10 +1084,10 @@ function GeneratorForm({
                         />
                       </Field>
                       {/* A date makes Home remind you before it is due; words cover "at check-in". */}
-                      <Field label={i === 0 ? "Due date" : ""} htmlFor={`sch-${i}-date`} className="row-start-2 sm:row-start-auto">
+                      <Field label={i === 0 ? "Due date" : ""} htmlFor={`sch-${i}-date`} className="col-span-full row-start-2 @2xl:col-span-1 @2xl:row-start-auto">
                         <DateInput id={`sch-${i}-date`} aria-label="Due date" clearLabel="Clear installment due date" value={r.dueOn} onValueChange={(value) => setScheduleRow(i, { dueOn: value })} />
                       </Field>
-                      <Field label={i === 0 ? "Or in words" : ""} htmlFor={`sch-${i}-due`} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto">
+                      <Field label={i === 0 ? "Or in words" : ""} htmlFor={`sch-${i}-due`} className="col-span-full row-start-3 @2xl:col-span-1 @2xl:row-start-auto">
                         <div className="flex min-w-0 items-center gap-1">
                           <Input id={`sch-${i}-due`} aria-label="When, in words" placeholder="At check-in" className="min-w-0 flex-1" value={r.due} onChange={(e) => setScheduleRow(i, { due: e.target.value })} />
                           {r.due ? (
@@ -1016,7 +1109,7 @@ function GeneratorForm({
                       <Button
                         variant="ghost"
                         aria-label="Remove this instalment"
-                        className="px-0 sm:w-9"
+                        className="px-0 @2xl:w-9"
                         onClick={() => {
                           touch();
                           setSchedule((rows) => rows.filter((_, j) => j !== i));
@@ -1049,7 +1142,7 @@ function GeneratorForm({
                         );
                       }}
                     >
-                      Split the total equally
+                      Split equally
                     </Button>
                   ) : null}
                 </div>
@@ -1087,18 +1180,33 @@ function GeneratorForm({
                 <>
                   <p className="basis-full text-ui text-fg-2 sm:basis-auto">
                     {total === 0 ? (
-                      <span className="font-medium text-bad">The total is ₹0. Check the rates first. </span>
+                      <span className="font-medium text-bad">Total is ₹0. </span>
                     ) : null}
                     {layout === "gst" && taxPercent === 0 ? (
-                      <span data-gst-warning className="font-medium text-bad">GST is 0% on this GST bill. Check the rate first. </span>
+                      <span data-gst-warning className="font-medium text-bad">GST is 0%. </span>
                     ) : null}
-                    Finalising gives the bill a number. It can no longer be edited, only cancelled.
+                    {oddRates.length ? (
+                      <span data-rate-warning className="font-medium text-bad">
+                        A room rate looks wrong.{" "}
+                      </span>
+                    ) : null}
+                    {quote && scheduled > 0 && scheduled < total - 0.004 ? (
+                      <span data-schedule-warning className="font-medium text-bad">
+                        Instalments add up to {inr(scheduled)}, not {inr(total)}.{" "}
+                      </span>
+                    ) : null}
+                    {draft?.replacesNumber && billId === draft.id && format?.countsAsSale ? (
+                      <span data-replaces className="font-medium text-fg">
+                        Replaces {draft.replacesNumber}, which will be cancelled.{" "}
+                      </span>
+                    ) : null}
+                    It gets a number and can&rsquo;t be edited after.
                   </p>
                   <Button onClick={() => setConfirming(false)} disabled={pending}>
                     Back
                   </Button>
-                  <Button variant="primary" onClick={() => save(true)} disabled={pending}>
-                    {pending ? "Finalising" : "Yes, finalise"}
+                  <Button variant="primary" data-create onClick={() => save(true)} disabled={pending}>
+                    {pending ? "Creating" : `Create ${docWord}`}
                   </Button>
                 </>
               ) : (
@@ -1106,8 +1214,8 @@ function GeneratorForm({
                   <Button onClick={() => save(false)} disabled={pending}>
                     {pending ? "Saving" : "Save draft"}
                   </Button>
-                  <Button variant="primary" onClick={() => setConfirming(true)} disabled={pending}>
-                    Finalise
+                  <Button variant="primary" data-submit onClick={askToFinalise} disabled={pending}>
+                    Submit
                   </Button>
                 </>
               )}
@@ -1159,7 +1267,7 @@ function LineEditor({
 
   let note: { text: string; bad: boolean } | null = null;
   if (line.kind === "room" && line.manual) {
-    note = { text: "Typed by hand. Not taken from your inventory.", bad: false };
+    note = { text: "Not from inventory", bad: false };
   } else if (line.kind === "room" && availability) {
     if (availability.left === null) {
       note = { text: "No rooms are held for these nights.", bad: true };
@@ -1176,15 +1284,16 @@ function LineEditor({
   }
 
   return (
-    <li data-line-kind={room ? (line.manual ? "typed-room" : "room") : "item"} className="rounded-lg border border-line p-3">
+    <li data-line-kind={room ? (line.manual ? "typed-room" : "room") : "item"} className="@container rounded-lg border border-line p-3">
+      {/* Laid out by the width of this card, not of the screen: beside the preview the form is narrow even on a wide screen. */}
       <div
         className={cx(
-          "grid grid-cols-2 gap-3 sm:items-end",
+          "grid grid-cols-2 gap-3 @xl:items-end",
           room && showDates
-            ? "sm:grid-cols-[160px_80px_80px_minmax(0,1fr)_36px]"
+            ? "@xl:grid-cols-[190px_80px_80px_minmax(0,1fr)_36px]"
             : room
-              ? "sm:grid-cols-[110px_minmax(0,1fr)_36px]"
-              : "grid-cols-3 sm:grid-cols-[90px_90px_140px_minmax(0,1fr)_36px]",
+              ? "@xl:grid-cols-[110px_minmax(0,1fr)_36px]"
+              : "grid-cols-3 @xl:grid-cols-[90px_90px_140px_minmax(0,1fr)_36px]",
         )}
       >
         {stockRoom ? (
@@ -1210,7 +1319,7 @@ function LineEditor({
               id={`${p}-desc`}
               value={line.description}
               onChange={(e) => onChange({ description: e.target.value })}
-              placeholder="For example Deluxe Room"
+              placeholder="Deluxe Room"
             />
           </Field>
         ) : null}
@@ -1221,7 +1330,7 @@ function LineEditor({
               id={`${p}-extra`}
               value={line.extra}
               onChange={(e) => onChange({ extra: e.target.value })}
-              placeholder="For example triple sharing, breakfast and dinner"
+              placeholder="Triple sharing, breakfast"
             />
           </Field>
         ) : null}
@@ -1242,7 +1351,7 @@ function LineEditor({
                     });
                   }}
                 >
-                  <option value="">Pick one to fill in the item, or type your own below</option>
+                  <option value="">Pick a saved service</option>
                   {services.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.rate ? `${s.name}, ${inr(s.rate)}` : s.name}
@@ -1257,7 +1366,7 @@ function LineEditor({
                 rows={Math.min(Math.max(line.description.split("\n").length, 2), 8)}
                 value={line.description}
                 onChange={(e) => onChange({ description: e.target.value })}
-                placeholder="What you are billing for, for example Airport transfer, Innova, both ways"
+                placeholder="For example: Airport transfer"
               />
             </Field>
           </>
@@ -1326,22 +1435,22 @@ function LineEditor({
             inputMode="decimal"
             value={line.rate || ""}
             placeholder="0"
-            onChange={(e) => onChange({ rate: toNumber(e.target.value) })}
+            onChange={(e) => onChange({ rate: round2(toNumber(e.target.value)) })}
             className="tabular-nums"
           />
         </Field>
 
         {/* Keeps Remove at the far right on wide screens. */}
-        {!room ? <span aria-hidden className="hidden sm:block" /> : null}
+        {!room ? <span aria-hidden className="hidden @xl:block" /> : null}
 
         <Button
           variant="ghost"
           onClick={onRemove}
           aria-label="Remove this line"
-          className="col-span-full px-0 sm:col-span-1 sm:w-9"
+          className="col-span-full px-0 @xl:col-span-1 @xl:w-9"
         >
           <Trash size={16} />
-          <span className="sm:hidden">Remove</span>
+          <span className="@xl:hidden">Remove</span>
         </Button>
       </div>
 
@@ -1366,7 +1475,7 @@ function LineEditor({
               {fmtDate(booking.checkIn)} to {fmtDate(addDays(booking.checkIn, booking.nights))}, {booking.nights} night
               {booking.nights > 1 ? "s" : ""}, as booked.{" "}
               {showDates ? null : (
-                <button type="button" onClick={() => setOwnDates(true)} className="font-medium text-accent hover:underline">
+                <button type="button" onClick={() => setOwnDates(true)} className="inline-flex items-center font-medium text-accent hover:underline pointer-coarse:min-h-10">
                   Different dates?
                 </button>
               )}
@@ -1375,6 +1484,11 @@ function LineEditor({
         </p>
       ) : null}
 
+      {stockRoom && oddRate(line.rate, availability?.price) ? (
+        <p data-odd-rate className="mt-2 text-ui font-medium text-bad">
+          Usual rate {inr(availability?.price ?? 0)}. Check this.
+        </p>
+      ) : null}
       <div className="mt-2 flex items-baseline justify-between gap-3 text-ui">
         <span className={note?.bad ? "font-medium text-bad" : "text-fg-3"}>{note?.text ?? ""}</span>
         <span className="text-fg-2 tabular-nums">

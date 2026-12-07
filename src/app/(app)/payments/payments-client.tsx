@@ -82,8 +82,8 @@ function CancelPayment({ id }: { id: string }) {
     );
   }
   return (
-    <button type="button" onClick={() => setConfirming(true)} className="text-ui text-fg-3 hover:text-fg">
-      Cancel
+    <button type="button" data-cancel-payment onClick={() => setConfirming(true)} className="inline-flex items-center text-ui text-fg-3 hover:text-fg pointer-coarse:min-h-10">
+      Cancel payment
     </button>
   );
 }
@@ -200,11 +200,48 @@ export function PaymentsClient({
           <ReportTable
             id="payments"
             title="Payments received"
-            note="Cancelled payments are listed but not added up."
+            note="Cancelled payments are not added up."
             rows={visible}
             rowKey={(r) => r.id}
             filename={filename}
             empty="No payments match these filters."
+            card={(r) => (
+              <>
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="min-w-0 truncate text-body font-medium text-fg">{r.client}</p>
+                  <p className={cx("shrink-0 text-body font-medium tabular-nums", r.cancelled ? "text-fg-3 line-through" : "text-fg")}>{inr(r.amount)}</p>
+                </div>
+                <p className="text-ui text-fg-3">
+                  {[fmtDateLong(r.paidOn), r.mode, r.reference].filter(Boolean).join(" · ")}
+                </p>
+                <p className="text-ui text-fg-2">
+                  {r.billNumber
+                    ? `On ${r.billNumber}`
+                    : r.advance
+                      ? r.used > 0
+                        ? `Advance, used on ${r.usedOn.map((u) => u.number).join(", ")}`
+                        : "Advance, not yet used"
+                      : ""}
+                  {r.billCancelled ? " · bill cancelled: credit" : ""}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-5 text-ui">
+                  <ReceiptLink paymentId={r.id} receiptNumber={r.receiptNumber} />
+                  {r.cancelled ? (
+                    <StatusBadge tone="bad">Cancelled</StatusBadge>
+                  ) : (
+                    <>
+                      <ShareReceipt
+                        paymentId={r.id}
+                        receiptNumber={r.receiptNumber}
+                        phone={r.phone}
+                        text={receiptMessage({ client: r.client, company: r.company }, r)}
+                      />
+                      <CancelPayment id={r.id} />
+                    </>
+                  )}
+                </div>
+              </>
+            )}
             columns={[
               {
                 label: "Date",
@@ -258,7 +295,7 @@ export function PaymentsClient({
                         ) : null}
                       </>
                     ) : null}
-                    {r.billCancelled ? <StatusBadge tone="muted">Bill cancelled</StatusBadge> : null}
+                    {r.billCancelled ? <StatusBadge tone="muted">Bill cancelled: credit</StatusBadge> : null}
                   </span>
                 ),
               },
@@ -278,7 +315,15 @@ export function PaymentsClient({
               {
                 label: "Status",
                 value: (r) => (r.cancelled ? "Cancelled" : "Received"),
-                display: (r) => (r.cancelled ? <StatusBadge tone="bad">Cancelled</StatusBadge> : <CancelPayment id={r.id} />),
+                display: (r) =>
+                  r.cancelled ? (
+                    <StatusBadge tone="bad">Cancelled</StatusBadge>
+                  ) : (
+                    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <StatusBadge tone="ok">Received</StatusBadge>
+                      <CancelPayment id={r.id} />
+                    </span>
+                  ),
               },
               {
                 label: "Amount",
@@ -414,7 +459,7 @@ function AdvanceForm({
             </Select>
           </Field>
           <Field label="Date received" htmlFor="adv-date">
-            <DateInput id="adv-date" clearLabel="Clear date received" value={paidOn} onValueChange={(value) => setPaidOn(value)} />
+            <DateInput id="adv-date" clearLabel="Clear date received" max={today} value={paidOn} onValueChange={(value) => setPaidOn(value)} />
           </Field>
           <Field label="Reference" htmlFor="adv-ref" hint="Optional. UTR, cheque number or similar.">
             <Input id="adv-ref" value={reference} onChange={(e) => setReference(e.target.value)} />

@@ -16,7 +16,7 @@ import {
 import { ConflictNotice } from "@/components/live";
 import { SidePanel } from "@/components/side-panel";
 import { saveCompany, type CompanyInput } from "./actions";
-import { COMPANY_COLORS } from "./colors";
+import { COLOR_NAMES, COMPANY_COLORS } from "./colors";
 
 type Company = Required<CompanyInput> & {
   formats: string[];
@@ -267,7 +267,8 @@ export function CompaniesClient({ companies }: { companies: Company[] }) {
                       type="button"
                       role="radio"
                       aria-checked={form.color === color}
-                      aria-label={color}
+                      aria-label={COLOR_NAMES[color] ?? color}
+                      title={COLOR_NAMES[color] ?? color}
                       onClick={() => set({ color })}
                       style={{ backgroundColor: color }}
                       className={cx(

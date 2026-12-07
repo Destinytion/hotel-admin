@@ -19,7 +19,7 @@ export function ReceiptLink({
       href={`/api/receipts/${paymentId}`}
       download
       data-receipt={paymentId}
-      className={cx("inline-flex items-center gap-1 text-accent hover:underline", className)}
+      className={cx("inline-flex items-center gap-1 text-accent hover:underline pointer-coarse:min-h-10", className)}
       title={receiptNumber ? `Download receipt ${receiptNumber} as PDF` : "Download receipt as PDF"}
     >
       <DownloadSimple size={14} />

@@ -18,6 +18,7 @@ import { mkdirSync } from "node:fs";
 import pg from "pg";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { Browser } from "./lib/browser.mjs";
+import { PICK_CITY } from "./lib/pick-city.mjs";
 
 const [EDGE, OUT, BASE, EMAIL, PASSWORD] = process.argv.slice(2);
 if (/supabase|neon|amazonaws/i.test(process.env.DATABASE_URL ?? "")) {
@@ -70,10 +71,13 @@ async function makeDocument({ layout, client, phone, event, team, total: wantRoo
   if (event) await me.setValue("#d-event", event);
   if (team) await me.setValue("#d-ref", team);
   await me.setValue("#d-hotel", "Hotel RS Inn, Indore");
+  // A GST bill needs its place of supply; formats without the box answer "none".
+  await me.eval(PICK_CITY);
   await me.setValue("#d-in", addDays(today, 20));
   await me.setValue("#d-out", addDays(today, 23));
   if (await me.eval("Boolean(document.querySelector('#d-members'))")) await me.setValue("#d-members", "34");
-  await me.click("Add room");
+  const typedRoom = "[...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Other room')";
+  await me.click((await me.eval(typedRoom)) ? "Other room" : "Add room");
   const room = await lastLine();
   await me.setValue(`#${room}-desc`, "Deluxe Room");
   await me.setValue(`#${room}-extra`, "triple sharing, breakfast and dinner");
@@ -90,8 +94,8 @@ async function makeDocument({ layout, client, phone, event, team, total: wantRoo
       if (row.dueOn) await me.setValue(`#sch-${i}-date`, row.dueOn);
     }
   }
-  await me.click("Finalise");
-  await me.click("Yes, finalise");
+  await me.click("Submit");
+  await me.clickSel("[data-create]");
   if (!(await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000))) {
     const err = await me.eval("document.querySelector('[role=alert]')?.innerText ?? ''");
     throw new Error(`could not issue the ${layout}: ${err}`);
@@ -110,7 +114,10 @@ async function pay({ amount, mode = "UPI", ref }) {
   await me.submit("payment-form");
   await me.waitFor("!document.getElementById('payment-form')", 30000);
   await new Promise((r) => setTimeout(r, 1500));
+  paidPanels.push(await me.eval("document.querySelector('[data-payment-saved]')?.innerText ?? ''"));
 }
+/** What the panel said after each payment was saved. */
+const paidPanels = [];
 const docText = async (id) => pdfText((await me.fetchFile(`/api/bills/${id}?as=pdf`)).bytes);
 const status = () => me.eval("[...document.querySelectorAll('dl dd')][0]?.innerText ?? ''");
 
@@ -154,7 +161,7 @@ try {
   record("it is numbered as a booking and its letter says confirmation", text.includes("BOOKING NO.") && text.includes("Below is the confirmation"));
   const r1 = await pdfText((await me.fetchFile(`/api/receipts/${(await one("select id from payments where for_bill_id = $1 order by created_at limit 1", [qId])).id}`)).bytes);
   record("receipt 1 names the quotation, the instalment and the balance", r1.includes(q.number) && r1.includes("1st Installment") && r1.includes(inr(q.total - 7000)), p1.receipt_number);
-  record("receipt 1 shows the payment plan", r1.includes("PAYMENT PLAN") || r1.includes("Payment plan"));
+  record("a receipt is only a receipt: no payment plan on it", !/payment plan/i.test(r1) && !r1.includes("Installment 2") && !r1.includes("2nd Installment"));
   record("WhatsApp message says the booking is confirmed", (await me.eval("decodeURIComponent(document.querySelector('[data-whatsapp]')?.href ?? '')")).includes("Your booking is confirmed"));
 
   // ======================================================================
@@ -169,11 +176,12 @@ try {
   section("4. 2nd instalment");
   await me.goto(`/bills/${qId}`);
   await pay({ mode: "Bank transfer", ref: "UTR-2ND" });
+  record("after a payment on a quotation, the panel offers to send the confirmation and the receipt", /Send confirmation/.test(paidPanels.at(-1) ?? "") && /Send receipt/.test(paidPanels.at(-1) ?? ""), (paidPanels.at(-1) ?? "").replace(/\n+/g, " | "));
   const paidQ = (await one("select coalesce(sum(amount),0)::float8 as s from payments where for_bill_id = $1 and status='active'", [qId])).s;
   record("2nd instalment recorded (₹20,000)", paidQ === 27000, inr(paidQ));
   const p2 = await one("select id from payments where for_bill_id = $1 order by created_at desc limit 1", [qId]);
   const r2 = await pdfText((await me.fetchFile(`/api/receipts/${p2.id}`)).bytes);
-  record("receipt 2 shows both received and the rest due", (r2.match(/✓ Received/g) ?? []).length === 2 && r2.includes(inr(q.total - 27000)));
+  record("receipt 2 shows what is received so far and the balance, without the plan", !/payment plan/i.test(r2) && r2.replace(/\s+/g, "").includes(inr(27000)) && r2.replace(/\s+/g, "").includes(inr(q.total - 27000)));
 
   // ======================================================================
   section("5. Convert to Non-GST invoice");
@@ -181,8 +189,8 @@ try {
   await me.click("Convert to Non-GST Invoice");
   await me.waitFor("location.pathname === '/bill-generator'", 30000);
   await me.ready("#client");
-  await me.click("Finalise");
-  await me.click("Yes, finalise");
+  await me.click("Submit");
+  await me.clickSel("[data-create]");
   await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000);
   const invId = await me.eval("location.pathname.split('/').pop()");
   const inv = await one("select number, total::float8 as total, is_sale from bills where id = $1", [invId]);
@@ -213,8 +221,12 @@ try {
   await me.click("Convert to GST Invoice");
   await me.waitFor("location.pathname === '/bill-generator'", 30000);
   await me.ready("#client");
-  await me.click("Finalise");
-  await me.click("Yes, finalise");
+  // The proforma has no city box, so the GST bill made from it asks for one.
+  await me.click("Submit");
+  record("a GST bill is not finalised without its city", await me.waitFor("document.body.innerText.includes('Pick the city.')"));
+  await me.eval(PICK_CITY);
+  await me.click("Submit");
+  await me.clickSel("[data-create]");
   await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000);
   const gId = await me.eval("location.pathname.split('/').pop()");
   const g = await one("select number from bills where id = $1", [gId]);
@@ -229,8 +241,8 @@ try {
   await me.click("Revise");
   await me.waitFor("location.pathname === '/bill-generator'", 30000);
   await me.setValue(`#${await lastLine().then(() => me.eval("[...document.querySelectorAll('li[data-line-kind]')][0].querySelector('[id$=-rate]').id"))}`, 1800);
-  await me.click("Finalise");
-  await me.click("Yes, finalise");
+  await me.click("Submit");
+  await me.clickSel("[data-create]");
   await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000);
   await me.goto(`/bills/${rId}`);
   record("the old quotation is marked Revised", (await status()).includes("Revised"));
@@ -268,7 +280,7 @@ try {
   await me.setValue("#pay-amount", qTotal + 1000);
   await me.submit("payment-form");
   record("recording more than the total is refused with a clear message", await me.sees("is still to be received on this", 15000));
-  await me.click("Cancel", "document.getElementById('payment-form').closest('[role=dialog]') ?? document");
+  await me.click("Cancel", "(document.getElementById('payment-form').closest('[data-panel]') ?? document)");
 
   // ======================================================================
   section("11. Declined after paying: the money stays as the client's credit");
@@ -305,8 +317,8 @@ try {
   // 1 room × ₹2,000 × 3 nights + 5% GST = ₹6,300, below the ₹9,000 already paid.
   await me.setValue(`#${lines[0]}-rate`, 2000);
   await me.eval(`document.querySelector('#${lines[1]}-qty').closest('li').querySelector('button[aria-label="Remove this line"]').click()`);
-  await me.click("Finalise");
-  await me.click("Yes, finalise");
+  await me.click("Submit");
+  await me.clickSel("[data-create]");
   await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000);
   const lowId = await me.eval("location.pathname.split('/').pop()");
   const low = await one("select total::float8 as total from bills where id = $1", [lowId]);
@@ -389,6 +401,100 @@ try {
   await search("");
   record("clearing the search brings the full list back", await me.waitFor("!document.querySelector('[data-found]') && document.querySelectorAll('a[title=\"Download PDF\"]').length >= 5"));
   void alphaId;
+
+  // ======================================================================
+  section("15. Rooms from inventory: held from the first payment; a replacement bill cancels the old one");
+  const STAY_IN = addDays(today, 40);
+  const hotel = await one("insert into hotels (name, city) values ($1, 'Indore') returning id", [`Dry Run Hotel ${RUN}`]);
+  const roomType = await one("insert into room_types (hotel_id, name) values ($1, $2) returning id", [hotel.id, `Dry Run Deluxe ${RUN}`]);
+  await db.query("insert into stock_blocks (room_type_id, first_night, last_night, rooms_held, sell_price) values ($1, $2, $3, 5, 3000)", [
+    roomType.id,
+    STAY_IN,
+    addDays(STAY_IN, 5),
+  ]);
+
+  /** Starts a quotation for `rooms` of the held room for two nights and stops before issuing; returns the line's id prefix. */
+  async function startStockQuotation(client, rooms) {
+    await me.goto("/bill-generator?format=quotation");
+    await me.setValue("#client", client);
+    await me.setValue("#bt-phone", "90000 22222");
+    await me.setValue("#d-event", "Rooms check");
+    await me.setValue("#d-in", STAY_IN);
+    await me.setValue("#d-out", addDays(STAY_IN, 2));
+    await me.click("Add room");
+    const line = await lastLine();
+    await me.setValue(`#${line}-room`, roomType.id);
+    await me.setValue(`#${line}-qty`, rooms);
+    await me.waitFor(`Number(document.querySelector('#${line}-rate').value) > 0`);
+    return line;
+  }
+  /** How many of the 5 rooms the bill form says are left for those nights. */
+  async function roomsLeft() {
+    await startStockQuotation(`Dry Run Looker ${RUN}`, 1);
+    await me.waitFor("/left for these nights|Sold out/.test(document.querySelector('li[data-line-kind=room]')?.innerText ?? '')");
+    const note = await me.eval("document.querySelector('li[data-line-kind=room]').innerText");
+    const m = note.match(/(\d+) of 5 left|Only (\d+) left/);
+    return m ? Number(m[1] ?? m[2]) : /Sold out/.test(note) ? 0 : -1;
+  }
+  async function issue() {
+    await me.click("Submit");
+    await me.clickSel("[data-create]");
+    if (!(await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000))) {
+      throw new Error(`could not issue: ${await me.eval("document.querySelector('[role=alert]')?.innerText ?? ''")}`);
+    }
+    await me.sees("History");
+    return me.eval("location.pathname.split('/').pop()");
+  }
+
+  const A_CLIENT = `Dry Run Rooms A ${RUN}`;
+  await startStockQuotation(A_CLIENT, 3);
+  const aId = await issue();
+  record("a quotation alone holds no rooms", (await roomsLeft()) === 5);
+  await me.goto(`/bills/${aId}`);
+  await pay({ amount: 5000, ref: "UTR-ROOMS-A" });
+  record("after its first payment the booking holds its 3 rooms: 2 of 5 left", (await roomsLeft()) === 2);
+
+  await startStockQuotation(`Dry Run Rooms B ${RUN}`, 3);
+  const bId = await issue();
+  await me.goto(`/bills/${bId}`);
+  await me.click("Record payment");
+  await me.ready("#pay-amount");
+  await me.setValue("#pay-amount", 5000);
+  await me.submit("payment-form");
+  record(
+    "a second booking for 3 of the 2 rooms left cannot be confirmed",
+    await me.waitFor("/Only 2 left/.test(document.querySelector('[data-panel] [role=alert]')?.innerText ?? '')"),
+    await me.eval("document.querySelector('[data-panel] [role=alert]')?.innerText ?? ''"),
+  );
+  await me.click("Cancel", "(document.getElementById('payment-form').closest('[data-panel]') ?? document)");
+  record("and no payment was saved on it", (await one("select count(*)::int as n from payments where for_bill_id = $1", [bId])).n === 0);
+
+  await me.goto(`/bills/${aId}`);
+  await me.click("Convert to Non-GST Invoice");
+  await me.waitFor("location.pathname === '/bill-generator'", 30000);
+  await me.ready("#client");
+  const nId = await issue();
+  record("the booking's own rooms do not count against its invoice", (await one("select is_sale, status from bills where id = $1", [nId])).status === "final");
+  record("still 2 of 5 left: the rooms are counted once, on the invoice", (await roomsLeft()) === 2);
+
+  await me.goto(`/bills/${nId}`);
+  await me.click("More");
+  await me.clickSel(`[data-make-format="${FMT.gst}"]`);
+  await me.waitFor("location.pathname === '/bill-generator'", 30000);
+  await me.ready("#client");
+  await me.eval(PICK_CITY);
+  await me.click("Submit");
+  record("before finalising, the form says which bill this replaces", await me.waitFor("document.querySelector('[data-replaces]')"));
+  await me.clickSel("[data-create]");
+  await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000);
+  const gstId = await me.eval("location.pathname.split('/').pop()");
+  const oldBill = await one("select status, data->>'replacedBy' as replaced_by from bills where id = $1", [nId]);
+  const newBill = await one("select number, status from bills where id = $1", [gstId]);
+  record("the old bill is cancelled and points to the new one", oldBill.status === "cancelled" && oldBill.replaced_by === newBill.number, `${oldBill.status}, replaced by ${oldBill.replaced_by}`);
+  const live = await one("select count(*)::int as n from bills b join clients c on c.id = b.client_id where c.name = $1 and b.is_sale and b.status = 'final'", [A_CLIENT]);
+  record("the booking has one live bill, not two", live.n === 1, `${live.n} live`);
+  record("the advance moved to the new bill", (await one("select coalesce(sum(amount),0)::float8 as s from advance_uses where bill_id = $1", [gstId])).s === 5000);
+  record("and still 2 of 5 rooms left", (await roomsLeft()) === 2);
 } catch (error) {
   record("the run finished without an error", false, error.message);
 } finally {

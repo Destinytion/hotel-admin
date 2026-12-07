@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { ListSkeleton, PageHeader } from "@/components/ui";
+import { invoicedFrom } from "@/server/availability";
 import { BillsClient, type BillRow } from "./bills-client";
 
 export const metadata = { title: "Bills | Hotel Admin" };
@@ -33,7 +34,7 @@ async function BillsContent() {
   }>(sql`
     select
       b.id, b.number, b.status, b.is_sale, (b.data ? 'revisedBy') as revised,
-      exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.is_sale and ch.status = 'final') as converted,
+      ${invoicedFrom(sql.raw("b"))} as converted,
       exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active') as confirmed,
       b.bill_date::text as bill_date,
       b.total::float8 as total,

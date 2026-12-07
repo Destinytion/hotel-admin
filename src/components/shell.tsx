@@ -1,16 +1,20 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { usePathname } from "next/navigation";
 import {
   Bed,
+  Buildings,
   ChartBar,
   CircleHalf,
   ClockCounterClockwise,
+  DotsThreeOutline,
   Files,
   GearSix,
   House,
   Receipt,
+  UploadSimple,
   UsersThree,
   Wallet,
 } from "@phosphor-icons/react";
@@ -22,7 +26,7 @@ const NAV = [
   { href: "/bill-generator", label: "Invoice Generator", short: "New invoice", icon: Receipt, built: true, tab: true },
   { href: "/bills", label: "Bills", short: "Bills", icon: Files, built: true, tab: true },
   { href: "/clients", label: "Clients", short: "Clients", icon: UsersThree, built: true, tab: true },
-  { href: "/inventory", label: "Inventory", short: "Inventory", icon: Bed, built: true, tab: true },
+  { href: "/inventory", label: "Inventory", short: "Inventory", icon: Bed, built: true, tab: false },
   { href: "/payments", label: "Payments", short: "Payments", icon: Wallet, built: true, tab: false },
   { href: "/reports", label: "Reports", short: "Reports", icon: ChartBar, built: true, tab: false },
   { href: "/activity", label: "Activity", short: "Activity", icon: ClockCounterClockwise, built: true, tab: false },
@@ -43,7 +47,27 @@ function toggleTheme() {
 const isActive = (pathname: string, href: string) =>
   href === "/" ? pathname === "/" : pathname.startsWith(href);
 
-export function Sidebar({ userSlot, brandSlot }: { userSlot?: React.ReactNode; brandSlot?: React.ReactNode }) {
+/** On a phone the bottom bar holds four screens; the rest open from "More". */
+const MORE = [
+  { href: "/payments", label: "Payments", icon: Wallet },
+  { href: "/payments/hotels", label: "Payments to hotels", icon: Buildings },
+  { href: "/inventory", label: "Inventory", icon: Bed },
+  { href: "/reports", label: "Reports", icon: ChartBar },
+  { href: "/import", label: "Import", icon: UploadSimple },
+  { href: "/activity", label: "Activity", icon: ClockCounterClockwise },
+  { href: "/settings", label: "Settings", icon: GearSix },
+];
+
+export function Sidebar({
+  userSlot,
+  brandSlot,
+  inventory = false,
+}: {
+  userSlot?: React.ReactNode;
+  brandSlot?: React.ReactNode;
+  /** Whether the Inventory screen is shown in the menu. */
+  inventory?: boolean;
+}) {
   const pathname = usePathname();
   return (
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-60 flex-col border-r border-line bg-canvas md:flex print:hidden">
@@ -61,7 +85,7 @@ export function Sidebar({ userSlot, brandSlot }: { userSlot?: React.ReactNode; b
       </div>
 
       <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5 px-2 py-2">
-        {NAV.map((item) => {
+        {NAV.filter((item) => inventory || item.href !== "/inventory").map((item) => {
           const Icon = item.icon;
           if (!item.built) {
             return (
@@ -112,32 +136,107 @@ export function Sidebar({ userSlot, brandSlot }: { userSlot?: React.ReactNode; b
   );
 }
 
-export function MobileTabs() {
+export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   const pathname = usePathname();
+  // Inventory and what hotels are owed (worked out from it) are hidden together.
+  const more = MORE.filter((item) => inventory || (item.href !== "/inventory" && item.href !== "/payments/hotels"));
   const tabs = NAV.filter((item) => item.tab);
+  const [open, setOpen] = useState(false);
+  // The screen from the More list that is open, if any: it lights up More. The longest
+  // match wins, so "Payments" does not light up on "Payments to hotels".
+  const current = [...more]
+    .sort((x, y) => y.href.length - x.href.length)
+    .find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))?.href;
+  const inMore = Boolean(current);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  const tabClass = (active: boolean) =>
+    cx("flex flex-col items-center justify-center gap-0.5 text-ui", active ? "font-medium text-fg" : "text-fg-3");
+
   return (
-    <nav
-      aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-20 grid h-(--tabbar-h) grid-cols-5 border-t border-line bg-canvas pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
-    >
-      {tabs.map((item) => {
-        const Icon = item.icon;
-        const active = isActive(pathname, item.href);
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            aria-current={active ? "page" : undefined}
-            className={cx(
-              "flex flex-col items-center justify-center gap-0.5 text-ui",
-              active ? "font-medium text-fg" : "text-fg-3",
-            )}
+    <>
+      {open ? (
+        <div className="fixed inset-0 z-20 md:hidden print:hidden">
+          <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="absolute inset-0 bg-black/30" />
+          <nav
+            id="more-menu"
+            aria-label="More"
+            className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-xl border-t border-line bg-surface pb-2 shadow-lg"
           >
-            <Icon size={22} weight={active ? "fill" : "regular"} />
-            {item.short}
-          </Link>
-        );
-      })}
-    </nav>
+            <ul className="divide-y divide-line">
+              {more.map((item) => {
+                const Icon = item.icon;
+                const active = item.href === current;
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      onClick={() => setOpen(false)}
+                      aria-current={active ? "page" : undefined}
+                      className={cx("flex h-13 items-center gap-3 px-5 text-body", active ? "font-medium text-fg" : "text-fg")}
+                    >
+                      <Icon size={20} weight={active ? "fill" : "regular"} className={active ? "text-fg" : "text-fg-2"} />
+                      {item.label}
+                    </Link>
+                  </li>
+                );
+              })}
+              <li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleTheme();
+                    setOpen(false);
+                  }}
+                  className="flex h-13 w-full items-center gap-3 px-5 text-left text-body text-fg"
+                >
+                  <CircleHalf size={20} className="text-fg-2" />
+                  Light or dark
+                </button>
+              </li>
+            </ul>
+          </nav>
+        </div>
+      ) : null}
+      <nav
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-20 grid h-(--tabbar-h) grid-cols-5 border-t border-line bg-canvas pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
+      >
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          const active = !open && isActive(pathname, item.href);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={() => setOpen(false)}
+              aria-current={active ? "page" : undefined}
+              className={tabClass(active)}
+            >
+              <Icon size={22} weight={active ? "fill" : "regular"} />
+              {item.short}
+            </Link>
+          );
+        })}
+        <button
+          type="button"
+          data-more-tab
+          aria-expanded={open}
+          aria-controls="more-menu"
+          onClick={() => setOpen((o) => !o)}
+          className={tabClass(open || inMore)}
+        >
+          <DotsThreeOutline size={22} weight={open || inMore ? "fill" : "regular"} />
+          More
+        </button>
+      </nav>
+    </>
   );
 }

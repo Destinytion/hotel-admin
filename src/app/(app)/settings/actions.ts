@@ -5,6 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { isUuid, run, text, UserError } from "@/lib/result";
+import { GSTIN_HELP, cleanRegistration } from "@/lib/bill-document";
 import { conflict, logActivity } from "@/server/activity";
 import { COMPANY_COLORS } from "./colors";
 
@@ -83,12 +84,14 @@ export async function saveCompany(input: CompanyInput) {
     }
     const email = text(input.email ?? "", 200).toLowerCase();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new UserError("That email address does not look right.");
+    const registration = cleanRegistration(text(input.registration, 200));
+    if (registration === null) throw new UserError(`"${text(input.registration, 200)}" ${GSTIN_HELP}`);
     const values = {
       name,
       initials,
       color: COMPANY_COLORS.includes(input.color) ? input.color : COMPANY_COLORS[0],
       address: text(input.address),
-      registration: text(input.registration, 200),
+      registration,
       bankDetails: text(input.bankDetails),
       terms: text(input.terms),
       email,
@@ -100,6 +103,7 @@ export async function saveCompany(input: CompanyInput) {
       if (input.id) {
         const id = input.id;
         if (!isUuid(id)) throw new UserError("That company could not be found.");
+        const [before] = await tx.select().from(schema.companies).where(eq(schema.companies.id, id));
         // Only saves if nobody else has saved since this edit was opened.
         const updated = await tx
           .update(schema.companies)
@@ -114,12 +118,30 @@ export async function saveCompany(input: CompanyInput) {
           if (!current) throw new UserError("This company no longer exists.");
           throw await conflict(tx, "company", current);
         }
+        // Says what was changed, with the old and new value where they are short.
+        const labels: [keyof typeof values, string, boolean][] = [
+          ["name", "name", true],
+          ["initials", "initials", true],
+          ["registration", "GSTIN", true],
+          ["phone", "phone", true],
+          ["email", "email", true],
+          ["address", "address", false],
+          ["bankDetails", "bank details", false],
+          ["terms", "terms", false],
+          ["color", "colour", false],
+          ["active", "shown or hidden", false],
+        ];
+        const changes = before
+          ? labels
+              .filter(([key]) => String(before[key] ?? "") !== String(values[key] ?? ""))
+              .map(([key, label, short]) => (short ? `${label} from "${before[key] ?? ""}" to "${values[key] ?? ""}"` : label))
+          : [];
         await logActivity(tx, {
           userId: user.id,
           action: "changed",
           entity: "company",
           entityId: id,
-          summary: `company ${name}`,
+          summary: `company ${name}` + (changes.length ? `: ${changes.join(", ")}` : ""),
         });
         return;
       }

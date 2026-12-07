@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import { PICK_CITY } from "./lib/pick-city.mjs";
 
 const [EDGE, OUT, BASE, TODAY] = process.argv.slice(2);
 if (!process.env.DATABASE_URL?.includes("test")) {
@@ -163,8 +164,10 @@ async function newBill() {
 }
 
 async function finalise() {
-  await click("Finalise");
-  await click("Yes, finalise");
+  // A GST bill needs its place of supply.
+  await ev(PICK_CITY);
+  await click("Submit");
+  await click("Create bill");
 }
 
 try {
@@ -201,7 +204,7 @@ try {
   section("A bill made only of services and a typed room");
   await newBill();
   const buttons = await ev("[...document.querySelectorAll('section[aria-labelledby=lines-heading] > div:last-child button')].map((b) => b.textContent.trim())");
-  record("Add item is the first choice, before any room", buttons[0] === "Add item" && buttons.includes("Add room") && buttons.includes("Room not in your inventory"), buttons.join(" | "));
+  record("Add item is the first choice, before any room", buttons[0] === "Add item" && buttons.includes("Add room") && buttons.includes("Other room"), buttons.join(" | "));
 
   await click("Add item");
   await waitFor("document.getElementById('line-1-service')");
@@ -223,9 +226,9 @@ try {
   await setValue("#line-2-rate", 6000);
   record("an item can run over several lines", (await value("#line-2-desc")).split("\n").length === 3);
 
-  await click("Room not in your inventory");
+  await click("Other room");
   await waitFor("document.getElementById('line-3-desc')");
-  record("a typed room says it does not touch inventory", await sees("Typed by hand. Not taken from your inventory."));
+  record("a typed room says it does not touch inventory", await sees("Not from inventory"));
   await setValue("#line-3-desc", "Deluxe, Sea Hotel, Goa");
   await setValue("#line-3-in", addDays(TODAY, 1));
   await setValue("#line-3-nights", 2);
@@ -275,16 +278,17 @@ try {
   // =====================================================================
   section("Mistakes are caught");
   await newBill();
-  await click("Room not in your inventory");
+  await click("Other room");
   await waitFor("document.getElementById('line-1-desc')");
   await setValue("#line-1-rate", 1000);
-  await finalise();
+  await ev(PICK_CITY);
+  await click("Submit");
   record("a typed room with no name is refused", await sees("Item 1: type the room and hotel."), await alertText());
   await click("Add item");
   await waitFor("document.getElementById('line-2-desc')");
   await setValue("#line-1-desc", "Suite, Hill Resort");
   await setValue("#line-2-rate", 500);
-  await finalise();
+  await click("Submit");
   record("an item with no description is refused", await sees("Item 2: describe what this item is."), await alertText());
 
   // =====================================================================

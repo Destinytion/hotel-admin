@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { fmtDate, inr } from "@/lib/format";
 import { run } from "@/lib/result";
+import { inventoryScreen } from "@/lib/features";
 
 export type SearchHit = {
   kind: "Client" | "Bill" | "Draft" | "Room" | "Receipt";
@@ -48,8 +49,8 @@ export async function search(query: string) {
         order by (c.name ilike ${q + "%"}) desc, lower(c.name)
         limit 6
       `),
-      db.execute<{ id: string; number: string | null; status: string; client: string; title: string; total: number; bill_date: string }>(sql`
-        select b.id, b.number, b.status::text as status, c.name as client, f.title,
+      db.execute<{ id: string; number: string | null; status: string; is_sale: boolean; revised: boolean; client: string; title: string; total: number; bill_date: string }>(sql`
+        select b.id, b.number, b.status::text as status, b.is_sale, (b.data ? 'revisedBy') as revised, c.name as client, f.title,
           b.total::float8 as total, b.bill_date::text as bill_date
         from bills b
         join clients c on c.id = b.client_id
@@ -91,11 +92,12 @@ export async function search(query: string) {
           : {
               kind: "Bill" as const,
               title: `${b.number} ${b.client}`,
-              subtitle: `${b.title}, ${fmtDate(b.bill_date)}, ${inr(b.total)}${b.status === "cancelled" ? ", cancelled" : ""}`,
+              subtitle: `${b.title}, ${fmtDate(b.bill_date)}, ${inr(b.total)}${b.status === "cancelled" ? (b.is_sale ? ", cancelled" : b.revised ? ", revised" : ", declined") : ""}`,
               href: `/bills/${b.id}`,
             },
     );
-    const roomHits = rooms.rows.map((r) => ({
+    // Rooms lead to the Inventory screen, which is hidden for now.
+    const roomHits = (inventoryScreen() ? rooms.rows : []).map((r) => ({
       kind: "Room" as const,
       title: `${r.room}, ${r.hotel}`,
       subtitle: r.city,
