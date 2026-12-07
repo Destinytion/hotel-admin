@@ -4,7 +4,7 @@ import { DateInput } from "@/components/date-input";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "@/components/link";
 import { useRouter } from "next/navigation";
-import { Plus, Trash } from "@phosphor-icons/react";
+import { Plus, Trash, X } from "@phosphor-icons/react";
 import {
   Button,
   CompanyChip,
@@ -995,7 +995,23 @@ function GeneratorForm({
                         <DateInput id={`sch-${i}-date`} aria-label="Due date" clearLabel="Clear installment due date" value={r.dueOn} onValueChange={(value) => setScheduleRow(i, { dueOn: value })} />
                       </Field>
                       <Field label={i === 0 ? "Or in words" : ""} htmlFor={`sch-${i}-due`} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto">
-                        <Input id={`sch-${i}-due`} aria-label="When, in words" placeholder="At check-in" value={r.due} onChange={(e) => setScheduleRow(i, { due: e.target.value })} />
+                        <div className="flex min-w-0 items-center gap-1">
+                          <Input id={`sch-${i}-due`} aria-label="When, in words" placeholder="At check-in" className="min-w-0 flex-1" value={r.due} onChange={(e) => setScheduleRow(i, { due: e.target.value })} />
+                          {r.due ? (
+                            <Button
+                              variant="ghost"
+                              aria-label={`Clear installment ${i + 1} description`}
+                              aria-controls={`sch-${i}-due`}
+                              className="w-11 px-0 md:w-9 pointer-coarse:h-11 pointer-coarse:w-11"
+                              onClick={(event) => {
+                                setScheduleRow(i, { due: "" });
+                                if (event.detail === 0) document.getElementById(`sch-${i}-due`)?.focus();
+                              }}
+                            >
+                              <X size={16} aria-hidden="true" />
+                            </Button>
+                          ) : null}
+                        </div>
                       </Field>
                       <Button
                         variant="ghost"
