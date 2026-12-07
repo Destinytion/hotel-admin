@@ -1,0 +1,33 @@
+.paper {
+  border-top: 5px solid var(--bill-accent);
+  overflow-wrap: anywhere;
+}
+
+.charges td:last-child,
+.paper:is([data-layout="gst"], [data-layout="non-gst"]) .charges td:nth-last-child(2),
+.paper:is([data-layout="proforma"], [data-layout="quotation"]) .charges td:nth-child(2) {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+@media screen and (min-width: 640px) {
+  .paper {
+    min-height: 880px;
+  }
+}
+
+@page bill {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  .paper {
+    page: bill;
+    max-width: none;
+    padding: 5mm 0 0;
+    border-inline: 0;
+    border-bottom: 0;
+    print-color-adjust: exact;
+  }
+}

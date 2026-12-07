@@ -1,6 +1,8 @@
 import { CompanyChip, cx } from "@/components/ui";
 
-const DOC_INK = "#1a1c20";
+import type { CSSProperties } from "react";
+import { billPalette } from "@/lib/bill-palette";
+import styles from "./bill-paper.module.css";
 import {
   detailRows,
   gstTable,
@@ -39,11 +41,11 @@ const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
 */
 export function BillPaper({ data }: { data: PaperData }) {
   const { company, client, details, layout } = data;
-  // Bills are kept plain: black and grey only, whatever the company's app colour.
-  const accent = DOC_INK;
+  const accent = billPalette.deep;
   const cols = itemColumns(layout);
   const words = layoutWords(layout, isBookingConfirmation(data));
   const rows = detailRows(data);
+  const wideBooking = rows.some(([, value]) => value.length > 110);
   const quote = layout === "quotation";
   const rateCol = rateFirst(layout);
   const schedule = quote ? scheduleShown(data.schedule) : [];
@@ -65,7 +67,17 @@ export function BillPaper({ data }: { data: PaperData }) {
     <article
       aria-label="Bill preview"
       data-layout={layout}
-      className="relative mx-auto flex min-h-[877px] w-full max-w-[620px] flex-col border border-paper-line bg-paper p-6 text-[10.5px] leading-[15px] text-paper-ink sm:p-8 print:min-h-0 print:max-w-none print:border-0 print:p-0"
+      style={{
+        "--paper": billPalette.white,
+        "--paper-ink": billPalette.ink,
+        "--paper-muted": billPalette.muted,
+        "--paper-line": billPalette.line,
+        "--bill-accent": billPalette.accent,
+        "--bill-deep": billPalette.deep,
+        "--bill-panel": billPalette.panel,
+        "--bill-stripe": billPalette.stripe,
+      } as CSSProperties}
+      className={`${styles.paper} relative mx-auto w-full max-w-[794px] border border-paper-line bg-paper p-5 text-[11px] leading-[1.45] text-paper-ink sm:p-9`}
     >
       {data.cancelled ? (
         <p className="absolute right-6 top-28 rotate-[-8deg] border-2 border-bad px-3 py-1 text-[18px] font-semibold uppercase tracking-[0.12em] text-bad sm:right-8">
@@ -74,16 +86,16 @@ export function BillPaper({ data }: { data: PaperData }) {
       ) : null}
 
       {/* Letterhead */}
-      <header className="flex items-start justify-between gap-6 pb-4">
-        <div className="flex min-w-0 items-start gap-3">
+      <header className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3 border-b border-paper-line pb-4">
+        <div className="flex min-w-0 flex-[2_1_250px] items-start gap-3">
           {data.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={data.logoUrl} alt="" className="h-24 w-auto max-w-[160px] object-contain" />
+            <img src={data.logoUrl} alt="" className="h-16 w-20 shrink-0 object-contain sm:h-20 sm:w-24" />
           ) : (
             <CompanyChip initials={company.initials} color={accent} size={40} />
           )}
           <div className="min-w-0">
-            <p className="text-[14px] font-semibold leading-[19px]">{company.name}</p>
+            <p className="mb-1 text-[16px] font-bold leading-tight">{company.name}</p>
             {company.address ? <p className="whitespace-pre-line text-paper-muted">{company.address}</p> : null}
             {showsCompanyGstin(data) && company.registration ? (
               <p className="text-paper-muted">{gstinLine(company.registration)}</p>
@@ -93,26 +105,25 @@ export function BillPaper({ data }: { data: PaperData }) {
             ) : null}
           </div>
         </div>
-        <p className="shrink-0 pt-1 text-right text-[15px] font-semibold uppercase tracking-[0.06em]" style={{ color: accent }}>
+        <p className="ml-auto max-w-full pt-1 text-right text-[20px] font-bold uppercase leading-tight tracking-[0.035em]" style={{ color: accent }}>
           {data.title}
         </p>
       </header>
-      <div className="h-px bg-paper-ink" />
 
       {/* Number, date, place of supply, booking ref */}
       <dl
         className={`mt-4 grid gap-px overflow-hidden rounded-md border border-paper-line bg-paper-line ${meta.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"}`}
       >
         {meta.map(([label, value]) => (
-          <div key={label} className="bg-paper px-2.5 py-1.5">
+          <div key={label} className="bg-(--bill-panel) px-3 py-2.5">
             <dt className="text-[9px] uppercase tracking-[0.04em] text-paper-muted">{label}</dt>
-            <dd className="font-medium tabular-nums">{value || "-"}</dd>
+            <dd className="mt-0.5 font-semibold tabular-nums">{value || "-"}</dd>
           </div>
         ))}
       </dl>
 
       {/* Billed by and to. A quotation is a letter: only who it is to, the letterhead says who from. */}
-      <section className={`mt-4 grid gap-4 ${quote ? "grid-cols-1" : "grid-cols-2"}`}>
+      <section className={`mt-4 grid gap-4 rounded-md border border-paper-line p-3 ${quote ? "grid-cols-1" : "grid-cols-2"}`}>
         {quote ? null : (
           <div>
             <p className="mb-0.5 text-[9px] font-semibold uppercase tracking-[0.06em]" style={{ color: accent }}>
@@ -151,7 +162,7 @@ export function BillPaper({ data }: { data: PaperData }) {
           <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
             {quote && details.eventName ? `Booking Details – ${details.eventName}` : "Booking Details"}
           </h3>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5 rounded-md bg-[#f6f7f9] px-3 py-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <dl className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5 rounded-md border border-paper-line bg-(--bill-panel) px-3 py-2.5 ${wideBooking ? "" : "sm:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]"}`}>
             {rows.map(([label, value]) => (
               <div key={label} className="contents">
                 <dt className="text-paper-muted">{label}</dt>
@@ -167,16 +178,16 @@ export function BillPaper({ data }: { data: PaperData }) {
         <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
           {words.charges}
         </h3>
-        <table className="w-full border-collapse tabular-nums">
+        <table className={`${styles.charges} w-full border-collapse tabular-nums`}>
           <thead>
-            <tr className="border-y border-paper-ink bg-[#f3f4f6] text-left text-[9.5px] text-paper-ink">
-              {rateCol ? null : <th className="w-8 px-1.5 py-1.5 font-semibold">S. No</th>}
-              <th className="px-1.5 py-1.5 font-semibold">{cols.item}</th>
-              {rateCol ? <th className="w-16 px-1.5 py-1.5 text-right font-semibold">{cols.rate}</th> : null}
-              <th className="w-12 px-1.5 py-1.5 text-right font-semibold">{cols.qty}</th>
-              <th className="w-12 px-1.5 py-1.5 text-right font-semibold">{cols.days}</th>
-              {rateCol ? null : <th className="w-16 px-1.5 py-1.5 text-right font-semibold">{cols.rate}</th>}
-              <th className="w-20 px-1.5 py-1.5 text-right font-semibold">{cols.amount}</th>
+            <tr data-bill-on-dark className="bg-paper-ink text-left text-[9.5px]">
+              {rateCol ? null : <th className="w-8 px-1.5 py-2 font-semibold">S. No</th>}
+              <th className="px-1.5 py-2 font-semibold">{cols.item}</th>
+              {rateCol ? <th className="w-16 px-1.5 py-2 text-right font-semibold">{cols.rate}</th> : null}
+              <th className="w-12 px-1.5 py-2 text-right font-semibold">{cols.qty}</th>
+              <th className="w-12 px-1.5 py-2 text-right font-semibold">{cols.days}</th>
+              {rateCol ? null : <th className="w-16 px-1.5 py-2 text-right font-semibold">{cols.rate}</th>}
+              <th className="w-20 px-1.5 py-2 text-right font-semibold">{cols.amount}</th>
             </tr>
           </thead>
           <tbody>
@@ -190,18 +201,18 @@ export function BillPaper({ data }: { data: PaperData }) {
               data.lines.map((l, i) => {
                 const d = splitDescription(l, details);
                 return (
-                  <tr key={l.key} className="break-inside-avoid border-b border-paper-line align-top">
-                    {rateCol ? null : <td className="px-1.5 py-1.5 text-paper-muted">{i + 1}</td>}
-                    <td className="px-1.5 py-1.5">
+                  <tr key={l.key} className="break-inside-avoid border-b border-paper-line align-top even:bg-(--bill-stripe)">
+                    {rateCol ? null : <td className="px-1.5 py-2 text-paper-muted">{i + 1}</td>}
+                    <td className="px-1.5 py-2">
                       <p className="font-medium">{d.name}</p>
                       {d.details ? <p className="whitespace-pre-line text-paper-muted">{d.details}</p> : null}
                       {d.stay ? <p className="text-paper-muted">{d.stay}</p> : null}
                     </td>
-                    {rateCol ? <td className="px-1.5 py-1.5 text-right">{inr(l.rate)}</td> : null}
-                    <td className="px-1.5 py-1.5 text-right">{l.quantity}</td>
-                    <td className="px-1.5 py-1.5 text-right">{daysShown(l)}</td>
-                    {rateCol ? null : <td className="px-1.5 py-1.5 text-right">{inr(l.rate)}</td>}
-                    <td className="px-1.5 py-1.5 text-right font-medium">{inr(l.amount)}</td>
+                    {rateCol ? <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td> : null}
+                    <td className="px-1.5 py-2 text-right">{l.quantity}</td>
+                    <td className="px-1.5 py-2 text-right">{daysShown(l)}</td>
+                    {rateCol ? null : <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td>}
+                    <td className="px-1.5 py-2 text-right font-medium">{inr(l.amount)}</td>
                   </tr>
                 );
               })
@@ -211,9 +222,9 @@ export function BillPaper({ data }: { data: PaperData }) {
       </section>
 
       {/* GST table and totals */}
-      <section className="mt-3 flex break-inside-avoid flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <section className="mt-4 grid break-inside-avoid gap-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] sm:items-start">
         {layout === "gst" ? (
-          <div className="sm:w-[56%]">
+          <div className="min-w-0">
             <h3 className="mb-1 text-[11px] font-semibold" style={{ color: accent }}>
               GST Calculation
             </h3>
@@ -241,19 +252,19 @@ export function BillPaper({ data }: { data: PaperData }) {
         ) : (
           <span className="hidden sm:block" />
         )}
-        <dl className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-y-1 tabular-nums sm:ml-auto sm:w-64">
+        <dl className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] tabular-nums sm:col-start-2">
           {totalRows(data).map((r) =>
             r.strong ? (
               <div key={r.label} className="contents">
-                <dt className="mt-1 border-y-2 border-paper-ink py-1.5 text-[11.5px] font-semibold">{r.label}</dt>
-                <dd data-total className="mt-1 border-y-2 border-paper-ink py-1.5 text-right text-[11.5px] font-semibold">
+                <dt data-bill-on-dark className="mt-1 rounded-l bg-(--bill-deep) px-3 py-2 text-[12px] font-bold">{r.label}</dt>
+                <dd data-total data-bill-on-dark className="mt-1 rounded-r bg-(--bill-deep) px-3 py-2 text-right text-[12px] font-bold">
                   {money(r.value)}
                 </dd>
               </div>
             ) : (
               <div key={r.label} className="contents">
-                <dt className="text-paper-muted">{r.label}</dt>
-                <dd className="text-right">{money(r.value)}</dd>
+                <dt className="border-b border-paper-line px-3 py-1 text-paper-muted">{r.label}</dt>
+                <dd className="border-b border-paper-line px-3 py-1 text-right">{money(r.value)}</dd>
               </div>
             ),
           )}
@@ -274,7 +285,7 @@ export function BillPaper({ data }: { data: PaperData }) {
           {plan.line ? <p data-plan-line className="mb-1.5 font-semibold">{plan.line}</p> : null}
           <table data-schedule className="w-full border-collapse tabular-nums">
             <thead>
-              <tr className="border-y border-paper-ink bg-[#f3f4f6] text-left text-[9.5px] text-paper-ink">
+              <tr data-bill-on-dark className="bg-paper-ink text-left text-[9.5px]">
                 <th className="px-1.5 py-1.5 font-semibold">Installment</th>
                 <th className="w-24 px-1.5 py-1.5 text-right font-semibold">Amount (₹)</th>
                 <th className="px-1.5 py-1.5 font-semibold">Status</th>
@@ -285,7 +296,6 @@ export function BillPaper({ data }: { data: PaperData }) {
                 <tr key={i} data-plan-state={r.state} className="border-b border-paper-line">
                   <td className="px-1.5 py-1.5 font-medium">{r.label}</td>
                   <td className="px-1.5 py-1.5 text-right">{r.amount > 0 ? inr(r.amount) : "-"}</td>
-                  {/* Black and grey; red only for an instalment that is overdue. */}
                   <td className={cx("px-1.5 py-1.5", r.state === "received" && "font-semibold", r.state === "overdue" && "font-semibold text-[#ad2a21]")}>
                     {r.state === "received" ? "✓ " : ""}
                     {planWords(r)}
@@ -298,7 +308,7 @@ export function BillPaper({ data }: { data: PaperData }) {
       ) : null}
 
       {/* How to pay and notes on the left (a quotation's sign-off instead), the stamp on the right. */}
-      <div className="mt-4 flex break-inside-avoid items-end gap-4">
+      <div className="mt-4 flex break-inside-avoid items-end gap-4 border-t border-paper-line pt-3">
       <div className="min-w-0 flex-1">
       {quote ? (
         <section data-sign-off>
@@ -309,7 +319,7 @@ export function BillPaper({ data }: { data: PaperData }) {
           ))}
         </section>
       ) : layout === "proforma" ? (
-        <section className="rounded-md border border-paper-line p-3">
+        <section className="rounded-md border border-paper-line bg-(--bill-panel) p-3">
           {/*
             The notes, as typed, then the account to pay into. No paid or
             not-paid label: payments are recorded on the bill, not the
@@ -323,7 +333,7 @@ export function BillPaper({ data }: { data: PaperData }) {
           )}
         </section>
       ) : company.bankDetails ? (
-        <section>
+        <section className="rounded-md border border-paper-line bg-(--bill-panel) p-3">
           <p className="whitespace-pre-line">{company.bankDetails}</p>
         </section>
       ) : null}
@@ -340,7 +350,7 @@ export function BillPaper({ data }: { data: PaperData }) {
         </div>
       </div>
 
-      <footer className="mt-auto pt-6">
+      <footer className="mt-6 break-inside-avoid border-t border-paper-line pt-3">
         <p className="text-center text-[9px] font-semibold text-paper-muted">
           This is an electronically generated document; no signature is required.
         </p>

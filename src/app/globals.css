@@ -129,6 +129,12 @@ body {
   font-optical-sizing: auto;
 }
 
+/* Keep invoice foreground colors independent of the app theme. */
+[aria-label="Bill preview"] [data-bill-on-dark],
+[aria-label="Bill preview"] [data-bill-on-dark] th {
+  color: #fff;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

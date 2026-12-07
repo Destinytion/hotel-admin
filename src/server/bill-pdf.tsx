@@ -19,27 +19,24 @@ import {
   type BillDoc,
   teamAboveClient,
 } from "@/lib/bill-document";
+import { billPalette } from "@/lib/bill-palette";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import { pdfImage, registerPdfFonts, type CompanyPictures } from "./doc-assets";
 
-const INK = "#1a1c20";
-const MUTED = "#5b616b";
-const LINE = "#d9dce1";
-const SOFT = "#f6f7f9";
+const { ink: INK, muted: MUTED, line: LINE, panel: SOFT, accent, deep, stripe, white } = billPalette;
 // The foot line of an A4 page, measured from the top: with the page's line height set, react-pdf drops a numbered line placed from the bottom.
 const FOOT = 815;
-const HEAD = "#f1f2f4";
 
 const s = StyleSheet.create({
-  page: { paddingTop: 34, paddingBottom: 40, paddingHorizontal: 36, fontFamily: "Inter", fontSize: 8.5, color: INK, lineHeight: 1.4 },
+  page: { paddingTop: 37, paddingBottom: 42, backgroundColor: white, paddingHorizontal: 36, fontFamily: "Inter", fontSize: 9, color: INK, lineHeight: 1.4 },
   row: { flexDirection: "row" },
   muted: { color: MUTED },
   strong: { fontWeight: 600 },
   label: { fontSize: 7, color: MUTED, textTransform: "uppercase" },
   section: { marginTop: 12 },
-  heading: { fontSize: 9, fontWeight: 600, marginBottom: 4 },
-  cell: { paddingVertical: 4, paddingHorizontal: 4 },
+  heading: { fontSize: 9.5, fontWeight: 600, marginBottom: 5 },
+  cell: { paddingVertical: 5, paddingHorizontal: 5 },
   right: { textAlign: "right" },
 });
 
@@ -47,14 +44,15 @@ const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
 
 function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: CompanyPictures; pages: number }) {
   const { company, client, details, layout } = doc;
-  // Bills are kept plain: black and grey only, whatever the company's app colour.
-  const accent = INK;
   const cols = itemColumns(layout);
   const rows = detailRows(doc);
+  const wideBooking = rows.some(([, value]) => value.length > 110);
   const proforma = layout === "proforma";
   const quote = layout === "quotation";
   // Proforma and quotation put the rate before the number and days.
   const rateCol = rateFirst(layout);
+  const section = quote ? { marginTop: 8 } : s.section;
+  const cell = quote ? { paddingVertical: 3.5, paddingHorizontal: 5 } : s.cell;
   const words = layoutWords(layout, isBookingConfirmation(doc));
   const schedule = quote ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
@@ -76,28 +74,29 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
 
   return (
     <Document title={`${doc.title} ${doc.number ?? ""}`.trim()} author={company.name} creator="Hotel Admin">
-      <Page size="A4" style={s.page}>
+      <Page size="A4" style={[s.page, quote ? { paddingTop: 32, fontSize: 8.5, lineHeight: 1.32 } : {}]}>
+        <View fixed style={{ position: "absolute", top: 0, left: 0, right: 0, height: 6, backgroundColor: accent }} />
         {doc.cancelled ? (
           <Text
-            style={{ position: "absolute", top: 150, right: 40, borderWidth: 2, borderColor: "#ad2a21", color: "#ad2a21", paddingVertical: 4, paddingHorizontal: 10, fontSize: 18, fontWeight: 600, transform: "rotate(-8deg)" }}
+            style={{ position: "absolute", zIndex: 1, top: 150, right: 40, borderWidth: 2, borderColor: "#ad2a21", color: "#ad2a21", paddingVertical: 4, paddingHorizontal: 10, fontSize: 18, fontWeight: 600, transform: "rotate(-8deg)" }}
           >
             {(doc.cancelledLabel ?? "Cancelled").toUpperCase()}
           </Text>
         ) : null}
 
         {/* Letterhead */}
-        <View style={[s.row, { justifyContent: "space-between", paddingBottom: 10 }]}>
-          <View style={[s.row, { maxWidth: "68%" }]}>
+        <View style={[s.row, { justifyContent: "space-between", paddingBottom: quote ? 8 : 10 }]}>
+          <View style={[s.row, { width: "65%" }]}>
             {pictures.logo ? (
               // eslint-disable-next-line jsx-a11y/alt-text
-              <Image src={pdfImage(pictures.logo)} style={{ height: 84, maxWidth: 150, objectFit: "contain", marginRight: 12 }} />
+              <Image src={pdfImage(pictures.logo)} style={{ width: 77, height: quote ? 54 : 62, flexShrink: 0, objectFit: "contain", marginRight: 12 }} />
             ) : (
               <View style={{ width: 34, height: 34, borderRadius: 4, backgroundColor: accent, alignItems: "center", justifyContent: "center", marginRight: 10 }}>
                 <Text style={{ color: "#fefefe", fontWeight: 600, fontSize: 12 }}>{company.initials}</Text>
               </View>
             )}
             <View style={{ flexShrink: 1 }}>
-              <Text style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.25, marginBottom: 2 }}>{company.name}</Text>
+              <Text style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.25, marginBottom: 2 }}>{company.name}</Text>
               {company.address ? <Text style={s.muted}>{company.address}</Text> : null}
               {showsCompanyGstin(doc) && company.registration ? <Text style={s.muted}>{gstinLine(company.registration)}</Text> : null}
               {company.email || company.phone ? (
@@ -105,14 +104,14 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
               ) : null}
             </View>
           </View>
-          <Text style={{ fontSize: 13.5, fontWeight: 600, color: accent, textTransform: "uppercase", paddingTop: 2 }}>{doc.title}</Text>
+          <Text style={{ width: "34%", textAlign: "right", fontSize: 16, fontWeight: 600, color: deep, textTransform: "uppercase", paddingTop: 2 }}>{doc.title}</Text>
         </View>
-        <View style={{ height: 1, backgroundColor: INK }} />
+        <View style={{ height: 1, backgroundColor: LINE }} />
 
         {/* Number, date, place of supply, booking ref */}
-        <View style={[s.row, { marginTop: 10, borderWidth: 1, borderColor: LINE, borderRadius: 4 }]}>
+        <View style={[s.row, { marginTop: 10, backgroundColor: SOFT, borderWidth: 1, borderColor: LINE, borderRadius: 4 }]}>
           {meta.map(([label, value], i) => (
-            <View key={label} style={{ flex: 1, paddingVertical: 5, paddingHorizontal: 7, borderLeftWidth: i ? 1 : 0, borderLeftColor: LINE }}>
+            <View key={label} style={{ flex: 1, paddingVertical: quote ? 5 : 7, paddingHorizontal: 8, borderLeftWidth: i ? 1 : 0, borderLeftColor: LINE }}>
               <Text style={s.label}>{label}</Text>
               <Text style={s.strong}>{value || "-"}</Text>
             </View>
@@ -120,7 +119,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         </View>
 
         {/* Billed by and to */}
-        <View style={[s.row, s.section]}>
+        <View style={[s.row, section, { borderWidth: 1, borderColor: LINE, borderRadius: 4, padding: quote ? 6 : 8 }]} wrap={false}>
           {/* A quotation is a letter: only who it is to, the letterhead says who from. */}
           {quote ? null : (
             <View style={{ flex: 1, paddingRight: 12 }}>
@@ -148,49 +147,58 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
 
         {/* Booking details */}
         {rows.length || (quote && details.eventName) ? (
-          <View style={s.section} wrap={false}>
-            <Text style={[s.heading, { color: accent }]}>
+          <View style={section}>
+            <Text style={[s.heading, { color: accent }]} minPresenceAhead={24}>
               {quote && details.eventName ? `Booking Details – ${details.eventName}` : "Booking Details"}
             </Text>
-            <View style={{ backgroundColor: SOFT, borderRadius: 4, paddingVertical: 6, paddingHorizontal: 8, flexDirection: "row", flexWrap: "wrap" }}>
-              {rows.map(([label, value]) => (
-                <View key={label} style={[s.row, { width: "50%", paddingVertical: 1.5 }]}>
-                  <Text style={[s.muted, { width: 82 }]}>{label}</Text>
-                  <Text style={[s.strong, { flex: 1, paddingRight: 6 }]}>{value}</Text>
+            <View style={{ backgroundColor: SOFT, borderRadius: 4, paddingVertical: 6, paddingHorizontal: 8 }}>
+              {wideBooking ? rows.map(([label, value]) => (
+                <Text key={label} style={{ paddingVertical: 1.5 }}>
+                  <Text style={s.muted}>{label}{"  "}</Text>
+                  <Text style={s.strong}>{value}</Text>
+                </Text>
+              )) : (
+                <View style={{ flexDirection: "row", flexWrap: "wrap" }} wrap={false}>
+                  {rows.map(([label, value]) => (
+                    <View key={label} style={[s.row, { width: "50%", paddingVertical: 1.5 }]}>
+                      <Text style={[s.muted, { width: 82 }]}>{label}</Text>
+                      <Text style={[s.strong, { flex: 1, paddingRight: 6 }]}>{value}</Text>
+                    </View>
+                  ))}
                 </View>
-              ))}
+              )}
             </View>
           </View>
         ) : null}
 
         {/* Items */}
-        <View style={s.section}>
+        <View style={section}>
           <Text style={[s.heading, { color: accent }]}>{words.charges}</Text>
           {/* fixed: the column headings repeat on every page the table runs onto. */}
-          <View fixed style={[s.row, { backgroundColor: HEAD, borderTopWidth: 1, borderBottomWidth: 1, borderColor: INK, fontWeight: 600, fontSize: 7.5 }]}>
-            {rateCol ? null : <Text style={[s.cell, { width: `${widths.sno}%` }]}>S. No</Text>}
-            <Text style={[s.cell, { width: `${widths.item}%` }]}>{cols.item}</Text>
-            {rateCol ? <Text style={[s.cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text> : null}
-            <Text style={[s.cell, s.right, { width: `${widths.qty}%` }]}>{cols.qty}</Text>
-            <Text style={[s.cell, s.right, { width: `${widths.days}%` }]}>{cols.days}</Text>
-            {rateCol ? null : <Text style={[s.cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text>}
-            <Text style={[s.cell, s.right, { width: `${widths.amount}%` }]}>{cols.amount}</Text>
+          <View fixed style={[s.row, { backgroundColor: INK, color: white, fontWeight: 600, fontSize: 8 }]}>
+            {rateCol ? null : <Text style={[cell, { width: `${widths.sno}%` }]}>S. No</Text>}
+            <Text style={[cell, { width: `${widths.item}%` }]}>{cols.item}</Text>
+            {rateCol ? <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text> : null}
+            <Text style={[cell, s.right, { width: `${widths.qty}%` }]}>{cols.qty}</Text>
+            <Text style={[cell, s.right, { width: `${widths.days}%` }]}>{cols.days}</Text>
+            {rateCol ? null : <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text>}
+            <Text style={[cell, s.right, { width: `${widths.amount}%` }]}>{cols.amount}</Text>
           </View>
           {doc.lines.map((l, i) => {
             const d = splitDescription(l, details);
             return (
-              <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]} wrap={false}>
-                {rateCol ? null : <Text style={[s.cell, s.muted, { width: `${widths.sno}%` }]}>{i + 1}</Text>}
-                <View style={[s.cell, { width: `${widths.item}%` }]}>
+              <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE, backgroundColor: i % 2 ? stripe : white }]} wrap={false}>
+                {rateCol ? null : <Text style={[cell, s.muted, { width: `${widths.sno}%` }]}>{i + 1}</Text>}
+                <View style={[cell, { width: `${widths.item}%` }]}>
                   <Text style={s.strong}>{d.name}</Text>
                   {d.details ? <Text style={s.muted}>{d.details}</Text> : null}
                   {d.stay ? <Text style={s.muted}>{d.stay}</Text> : null}
                 </View>
-                {rateCol ? <Text style={[s.cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text> : null}
-                <Text style={[s.cell, s.right, { width: `${widths.qty}%` }]}>{String(l.quantity)}</Text>
-                <Text style={[s.cell, s.right, { width: `${widths.days}%` }]}>{daysShown(l)}</Text>
-                {rateCol ? null : <Text style={[s.cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text>}
-                <Text style={[s.cell, s.right, s.strong, { width: `${widths.amount}%` }]}>{inr(l.amount)}</Text>
+                {rateCol ? <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text> : null}
+                <Text style={[cell, s.right, { width: `${widths.qty}%` }]}>{String(l.quantity)}</Text>
+                <Text style={[cell, s.right, { width: `${widths.days}%` }]}>{daysShown(l)}</Text>
+                {rateCol ? null : <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text>}
+                <Text style={[cell, s.right, s.strong, { width: `${widths.amount}%` }]}>{inr(l.amount)}</Text>
               </View>
             );
           })}
@@ -205,17 +213,17 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
               <Text style={[s.heading, { color: accent }]}>GST Calculation</Text>
               <View style={[s.row, { borderTopWidth: 1, borderBottomWidth: 1, borderColor: LINE }]}>
                 {["Tax Type", "Rate (%)", "Taxable (₹)", "GST (₹)"].map((h, i) => (
-                  <Text key={h} style={[s.cell, s.muted, { width: "25%", fontSize: 7.5 }, i ? s.right : {}]}>
+                  <Text key={h} style={[cell, s.muted, { width: "25%", fontSize: 7.5 }, i ? s.right : {}]}>
                     {h}
                   </Text>
                 ))}
               </View>
               {gstTable(doc).map((g) => (
                 <View key={g.type} style={[s.row, g.taxable === null ? { fontWeight: 600 } : { borderBottomWidth: 1, borderBottomColor: LINE }]}>
-                  <Text style={[s.cell, { width: "25%" }]}>{g.type}</Text>
-                  <Text style={[s.cell, s.right, { width: "25%" }]}>{g.rate}</Text>
-                  <Text style={[s.cell, s.right, { width: "25%" }]}>{g.taxable === null ? "" : inr(g.taxable)}</Text>
-                  <Text style={[s.cell, s.right, { width: "25%" }]}>{inr(g.amount)}</Text>
+                  <Text style={[cell, { width: "25%" }]}>{g.type}</Text>
+                  <Text style={[cell, s.right, { width: "25%" }]}>{g.rate}</Text>
+                  <Text style={[cell, s.right, { width: "25%" }]}>{g.taxable === null ? "" : inr(g.taxable)}</Text>
+                  <Text style={[cell, s.right, { width: "25%" }]}>{inr(g.amount)}</Text>
                 </View>
               ))}
             </View>
@@ -225,12 +233,12 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
           <View style={{ width: 190 }}>
             {totalRows(doc).map((r) =>
               r.strong ? (
-                <View key={r.label} style={[s.row, { borderTopWidth: 1.5, borderBottomWidth: 1.5, borderColor: INK, paddingVertical: 5, paddingHorizontal: 7, marginTop: 4 }]}>
+                <View key={r.label} style={[s.row, { backgroundColor: deep, color: white, borderRadius: 3, paddingVertical: 7, paddingHorizontal: 7, marginTop: 4 }]}>
                   <Text style={{ flex: 1, fontWeight: 600, fontSize: 10 }}>{r.label}</Text>
                   <Text style={{ fontWeight: 600, fontSize: 10 }}>{money(r.value)}</Text>
                 </View>
               ) : (
-                <View key={r.label} style={[s.row, { paddingVertical: 1.5, paddingHorizontal: 7 }]}>
+                <View key={r.label} style={[s.row, { paddingVertical: 3, paddingHorizontal: 7, borderBottomWidth: 1, borderBottomColor: LINE }]}>
                   <Text style={[s.muted, { flex: 1 }]}>{r.label}</Text>
                   <Text>{money(r.value)}</Text>
                 </View>
@@ -248,20 +256,19 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
 
         {/* Quotation: when each part of the total is to be paid. */}
         {schedule.length ? (
-          <View style={s.section} wrap={false}>
+          <View style={section} wrap={false}>
             <Text style={[s.heading, { color: accent }]}>Payment Schedule</Text>
             {plan.line ? <Text style={[s.strong, { marginBottom: 4 }]}>{plan.line}</Text> : null}
-            <View style={[s.row, { backgroundColor: HEAD, borderTopWidth: 1, borderBottomWidth: 1, borderColor: INK, fontWeight: 600, fontSize: 7.5 }]}>
-              <Text style={[s.cell, { width: "30%" }]}>Installment</Text>
-              <Text style={[s.cell, s.right, { width: "20%" }]}>Amount (₹)</Text>
-              <Text style={[s.cell, { width: "50%", paddingLeft: 12 }]}>Status</Text>
+            <View style={[s.row, { backgroundColor: INK, color: white, fontWeight: 600, fontSize: 8 }]}>
+              <Text style={[cell, { width: "30%" }]}>Installment</Text>
+              <Text style={[cell, s.right, { width: "20%" }]}>Amount (₹)</Text>
+              <Text style={[cell, { width: "50%", paddingLeft: 12 }]}>Status</Text>
             </View>
             {plan.rows.map((r, i) => (
               <View key={i} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]}>
-                <Text style={[s.cell, s.strong, { width: "30%" }]}>{r.label}</Text>
-                <Text style={[s.cell, s.right, { width: "20%" }]}>{r.amount > 0 ? inr(r.amount) : "-"}</Text>
-                {/* Black and grey; red only for an instalment that is overdue. */}
-                <Text style={[s.cell, { width: "50%", paddingLeft: 12 }, r.state === "received" || r.state === "overdue" ? s.strong : {}, r.state === "overdue" ? { color: "#ad2a21" } : {}]}>
+                <Text style={[cell, s.strong, { width: "30%" }]}>{r.label}</Text>
+                <Text style={[cell, s.right, { width: "20%" }]}>{r.amount > 0 ? inr(r.amount) : "-"}</Text>
+                <Text style={[cell, { width: "50%", paddingLeft: 12 }, r.state === "received" || r.state === "overdue" ? s.strong : {}, r.state === "overdue" ? { color: "#ad2a21" } : {}]}>
                   {r.state === "received" ? "✓ " : ""}
                   {planWords(r)}
                 </Text>
@@ -273,7 +280,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         {/* How to pay and notes on the left (a quotation's sign-off instead), the stamp on the right, also kept together. */}
         <View wrap={false}>
         {/* A quotation's schedule takes room, so its sign-off sits closer and its stamp is a little smaller, to stay on one page. */}
-        <View style={[s.row, { marginTop: quote ? 6 : 12, alignItems: "flex-end" }]}>
+        <View style={[s.row, { marginTop: quote ? 8 : 12, alignItems: "flex-end", borderTopWidth: 1, borderTopColor: LINE, paddingTop: 8 }]}>
           <View style={{ flex: 1, paddingRight: 16 }}>
             {quote ? (
               <View>
@@ -284,13 +291,13 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
                 ))}
               </View>
             ) : proforma ? (
-              <View style={{ borderWidth: 1, borderColor: LINE, borderRadius: 4, padding: 9 }}>
+              <View style={{ backgroundColor: SOFT, borderWidth: 1, borderColor: LINE, borderRadius: 4, padding: 9 }}>
                 {/* The notes, as typed, then the account to pay into. No paid label: payments are recorded on the bill. */}
                 <Text style={s.strong}>{doc.notes}</Text>
                 {company.bankDetails ? <Text style={{ marginTop: 5 }}>{company.bankDetails}</Text> : null}
               </View>
             ) : company.bankDetails ? (
-              <View>
+              <View style={{ backgroundColor: SOFT, borderRadius: 4, padding: 9 }}>
                 <Text>{company.bankDetails}</Text>
               </View>
             ) : null}
@@ -300,7 +307,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
           <View style={{ width: 92, alignItems: "center" }}>
             {pictures.stamp ? (
               // eslint-disable-next-line jsx-a11y/alt-text
-              <Image src={pdfImage(pictures.stamp)} style={{ width: quote ? 66 : 80, height: quote ? 66 : 80, objectFit: "contain" }} />
+              <Image src={pdfImage(pictures.stamp)} style={{ width: quote ? 56 : 80, height: quote ? 56 : 80, objectFit: "contain" }} />
             ) : (
               <Text style={[s.muted, { textAlign: "center" }]}>For {company.name}</Text>
             )}
@@ -320,6 +327,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         />
 
         {/* At the foot of every page: the closing line, and page numbers when there is more than one page. */}
+        <View fixed style={{ position: "absolute", top: FOOT - 6, left: 36, right: 36, height: 1, backgroundColor: LINE }} />
         <Text fixed style={{ position: "absolute", top: FOOT, left: 36, right: 36, textAlign: "center", fontSize: 7, fontWeight: 600, color: MUTED }}>
           This is an electronically generated document; no signature is required.
         </Text>

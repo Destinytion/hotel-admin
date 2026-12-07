@@ -437,7 +437,7 @@ export function itemColumns(layout: Layout) {
   }
   return layout === "proforma"
     ? { item: "Description", qty: "Total Number", days: "Total Days of Stay", rate: "Amount per Day (₹)", amount: "Total (₹)" }
-    : { item: "Room Category / Item", qty: "Total Number", days: "No. of Days", rate: layout === "gst" ? "Rate per Night (₹)" : "Rate per Night per Room (₹)", amount: "Amount (₹)" };
+    : { item: "Room Category / Item", qty: "Total Number", days: "No. of Days", rate: "Room Rate/Night (₹)", amount: "Amount (₹)" };
 }
 
 /** Headings and wording that differ between layouts, shared by the screen, PDF and Word. */

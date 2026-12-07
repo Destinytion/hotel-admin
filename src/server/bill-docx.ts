@@ -19,10 +19,19 @@ import {
   type BillDoc,
   teamAboveClient,
 } from "@/lib/bill-document";
+import { billPalette } from "@/lib/bill-palette";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import type { CompanyPictures } from "./doc-assets";
-import { CONTENT, FONT, MUTED, PAGE, SOFT, cell, para, picture, run, table } from "./docx-kit";
+import { CONTENT, FONT, PAGE, cell, hex, para, picture, run, table } from "./docx-kit";
+
+const accent = hex(billPalette.deep);
+const ink = hex(billPalette.ink);
+const muted = hex(billPalette.muted);
+const line = hex(billPalette.line);
+const panel = hex(billPalette.panel);
+const stripe = hex(billPalette.stripe);
+const white = hex(billPalette.white);
 
 const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
 
@@ -33,8 +42,6 @@ const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
 */
 export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   const { company, client, details, layout } = doc;
-  // Bills are kept plain: black and grey only, whatever the company's app colour.
-  const accent = "1A1C20";
   const proforma = layout === "proforma";
   const quote = layout === "quotation";
   // Proforma and quotation put the rate before the number and days.
@@ -46,21 +53,21 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // Letterhead: logo, company, title.
   const companyLines = [
-    para(company.name, { bold: true, size: 13 }),
-    ...(company.address ? [para(company.address, { color: MUTED })] : []),
-    ...(showsCompanyGstin(doc) && company.registration ? [para(gstinLine(company.registration), { color: MUTED })] : []),
-    ...(company.email || company.phone ? [para([company.email, company.phone].filter(Boolean).join("  |  "), { color: MUTED })] : []),
+    para(company.name, { bold: true, size: 14, color: ink, after: 35 }),
+    ...(company.address ? [para(company.address, { color: muted })] : []),
+    ...(showsCompanyGstin(doc) && company.registration ? [para(gstinLine(company.registration), { color: muted })] : []),
+    ...(company.email || company.phone ? [para([company.email, company.phone].filter(Boolean).join("  |  "), { color: muted })] : []),
   ];
   blocks.push(
     table(
-      [1700, CONTENT - 1700 - 3800, 3800],
+      [1550, CONTENT - 1550 - 3400, 3400],
       [[
-        cell([pictures.logo ? new Paragraph({ children: [picture(pictures.logo, 112, 100)] }) : para(company.initials, { bold: true, size: 16, color: accent })], 1700),
-        cell(companyLines, CONTENT - 1700 - 3800),
-        cell([para(doc.title, { bold: true, size: 14, color: accent, caps: true, align: "right" })], 3800),
+        cell([pictures.logo ? new Paragraph({ children: [picture(pictures.logo, 90, 78)] }) : para(company.initials, { bold: true, size: 16, color: accent })], 1550),
+        cell(companyLines, CONTENT - 1550 - 3400),
+        cell([para(doc.title, { bold: true, size: 16, color: accent, caps: true, align: "right" })], 3400),
       ]],
     ),
-    para("", { borderBottom: { color: accent, size: 6 }, after: 160 }),
+    para("", { borderBottom: { color: line, size: 4 }, after: 160 }),
   );
 
   // Number, date, place of supply, booking ref.
@@ -71,7 +78,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   blocks.push(
     table(
       meta.map(() => quarter),
-      [meta.map(([label, value]) => cell([para(label, { size: 7, color: MUTED, caps: true }), para(value || "-", { bold: true })], quarter, { borders: "all" }))],
+      [meta.map(([label, value]) => cell([para(label, { size: 7, color: muted, caps: true }), para(value || "-", { bold: true })], quarter, { borders: "all", borderColor: line, shade: panel, padding: 120 }))],
     ),
     gap(),
   );
@@ -82,8 +89,8 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     ? [
         ...(teamAboveClient(layout, details) ? [para(details.bookingRef, { bold: true })] : []),
         para(client.name, { bold: !(teamAboveClient(layout, details)) }),
-        ...(client.address ? [para(client.address, { color: MUTED })] : []),
-        ...(showsClientGstin(doc) && client.registration ? [para(gstinLine(client.registration), { color: MUTED })] : []),
+        ...(client.address ? [para(client.address, { color: muted })] : []),
+        ...(showsClientGstin(doc) && client.registration ? [para(gstinLine(client.registration), { color: muted })] : []),
       ]
     : [para("")];
   const toCell = [para(words.to, { bold: true, size: 7.5, color: accent, caps: true }), ...toLines];
@@ -100,12 +107,13 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
             [
               para(words.by, { bold: true, size: 7.5, color: accent, caps: true }),
               para(company.name, { bold: true }),
-              ...(company.address ? [para(company.address, { color: MUTED })] : []),
-              ...(showsCompanyGstin(doc) && company.registration ? [para(gstinLine(company.registration), { color: MUTED })] : []),
+              ...(company.address ? [para(company.address, { color: muted })] : []),
+              ...(showsCompanyGstin(doc) && company.registration ? [para(gstinLine(company.registration), { color: muted })] : []),
             ],
             half,
+            { borders: "all", borderColor: line, padding: 120 },
           ),
-          cell(toCell, half),
+          cell(toCell, half, { borders: "all", borderColor: line, padding: 120 }),
         ]],
       ),
       gap(),
@@ -119,7 +127,12 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
       para(quote && details.eventName ? `Booking Details – ${details.eventName}` : "Booking Details", { bold: true, size: 10, color: accent, after: 80 }),
     );
   }
-  if (rows.length) {
+  if (rows.some(([, value]) => value.length > 110)) {
+    blocks.push(
+      ...rows.flatMap(([label, value]) => [para(label, { color: muted }), para(value, { bold: true, after: 55 })]),
+      gap(),
+    );
+  } else if (rows.length) {
     const w = [1700, half - 1700, 1700, half - 1700];
     const pairs: [string, string][][] = [];
     for (let i = 0; i < rows.length; i += 2) pairs.push(rows.slice(i, i + 2));
@@ -127,10 +140,10 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
       table(
         w,
         pairs.map((pair) => [
-          cell([para(pair[0][0], { color: MUTED })], w[0], { shade: SOFT, padding: 40 }),
-          cell([para(pair[0][1], { bold: true })], w[1], { shade: SOFT, padding: 40 }),
-          cell([para(pair[1]?.[0] ?? "", { color: MUTED })], w[2], { shade: SOFT, padding: 40 }),
-          cell([para(pair[1]?.[1] ?? "", { bold: true })], w[3], { shade: SOFT, padding: 40 }),
+          cell([para(pair[0][0], { color: muted })], w[0], { shade: panel, padding: 40 }),
+          cell([para(pair[0][1], { bold: true })], w[1], { shade: panel, padding: 40 }),
+          cell([para(pair[1]?.[0] ?? "", { color: muted })], w[2], { shade: panel, padding: 40 }),
+          cell([para(pair[1]?.[1] ?? "", { bold: true })], w[3], { shade: panel, padding: 40 }),
         ]),
       ),
       gap(),
@@ -142,16 +155,16 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   const widths = rateCol ? [4100, 1720, 1320, 1320, 1718] : [700, 3500, 1300, 1300, 1660, 1718];
   const head = rateCol ? [cols.item, cols.rate, cols.qty, cols.days, cols.amount] : ["S. No", cols.item, cols.qty, cols.days, cols.rate, cols.amount];
   const headerRow = head.map((h, i) =>
-    cell([para(h, { bold: true, size: 8, color: accent, align: i >= (rateCol ? 1 : 2) ? "right" : "left" })], widths[i], { shade: "F1F2F4", borders: "bottom", borderColor: accent }),
+    cell([para(h, { bold: true, size: 8, color: white, align: i >= (rateCol ? 1 : 2) ? "right" : "left" })], widths[i], { shade: ink, padding: 100 }),
   );
   const itemRows = doc.lines.map((l, i) => {
     const d = splitDescription(l, details);
-    const item = [para(d.name, { bold: true }), ...(d.details ? [para(d.details, { color: MUTED })] : []), ...(d.stay ? [para(d.stay, { color: MUTED })] : [])];
+    const item = [para(d.name, { bold: true }), ...(d.details ? [para(d.details, { color: muted })] : []), ...(d.stay ? [para(d.stay, { color: muted })] : [])];
     const num = (v: string, bold = false) => [para(v, { align: "right", bold })];
     const cells = rateCol
       ? [item, num(inr(l.rate)), num(String(l.quantity)), num(daysShown(l)), num(inr(l.amount), true)]
-      : [[para(String(i + 1), { color: MUTED })], item, num(String(l.quantity)), num(daysShown(l)), num(inr(l.rate)), num(inr(l.amount), true)];
-    return cells.map((c, j) => cell(c, widths[j], { borders: "bottom" }));
+      : [[para(String(i + 1), { color: muted })], item, num(String(l.quantity)), num(daysShown(l)), num(inr(l.rate)), num(inr(l.amount), true)];
+    return cells.map((c, j) => cell(c, widths[j], { borders: "bottom", borderColor: line, shade: i % 2 ? stripe : undefined, padding: 95 }));
   });
   blocks.push(table(widths, [headerRow, ...itemRows], { header: true }), gap(160));
 
@@ -161,7 +174,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     const gw = [1500, 1300, 1700, 1500];
     blocks.push(
       table(gw, [
-        ["Tax Type", "Rate (%)", "Taxable (₹)", "GST (₹)"].map((h, i) => cell([para(h, { color: MUTED, size: 8, align: i ? "right" : "left" })], gw[i], { borders: "bottom" })),
+        ["Tax Type", "Rate (%)", "Taxable (₹)", "GST (₹)"].map((h, i) => cell([para(h, { color: muted, size: 8, align: i ? "right" : "left" })], gw[i], { borders: "bottom" })),
         ...gstTable(doc).map((g) =>
           [g.type, g.rate, g.taxable === null ? "" : inr(g.taxable), inr(g.amount)].map((v, i) =>
             cell([para(v, { bold: g.taxable === null, align: i ? "right" : "left" })], gw[i], { borders: g.taxable === null ? "none" : "bottom" }),
@@ -173,21 +186,21 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   }
 
   // Totals, on the right.
-  const tw = [2900, 1800];
+  const tw = [2900, 2000];
   blocks.push(
     table(
       tw,
       totalRows(doc).map((r) =>
         r.strong
           ? [
-              cell([para(r.label, { bold: true, size: 10.5 })], tw[0], { borders: "bottom", borderColor: accent }),
-              cell([para(money(r.value), { bold: true, size: 10.5, align: "right" })], tw[1], { borders: "bottom", borderColor: accent }),
+              cell([para(r.label, { bold: true, size: 10.5, color: white })], tw[0], { shade: accent, padding: 100 }),
+              cell([para(money(r.value), { bold: true, size: 10.5, color: white, align: "right" })], tw[1], { shade: accent, padding: 100 }),
             ]
-          : [cell([para(r.label, { color: MUTED })], tw[0], { padding: 30 }), cell([para(money(r.value), { align: "right" })], tw[1], { padding: 30 })],
+          : [cell([para(r.label, { color: muted })], tw[0], { borders: "bottom", borderColor: line, padding: 55 }), cell([para(money(r.value), { align: "right" })], tw[1], { borders: "bottom", borderColor: line, padding: 55 })],
       ),
       { align: "right" },
     ),
-    para([run("Total in words: ", { color: MUTED }), run(amountInWords(Math.max(doc.total, 0)), { bold: true })], {
+    para([run("Total in words: ", { color: muted }), run(amountInWords(Math.max(doc.total, 0)), { bold: true })], {
       before: 200,
       after: 200,
     }),
@@ -203,12 +216,11 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     blocks.push(
       table(sw, [
         ["Installment", "Amount (₹)", "Status"].map((h, i) =>
-          cell([para(h, { bold: true, size: 8, color: accent, align: i === 1 ? "right" : "left" })], sw[i], { shade: "F1F2F4", borders: "bottom", borderColor: accent }),
+          cell([para(h, { bold: true, size: 8, color: white, align: i === 1 ? "right" : "left" })], sw[i], { shade: ink, padding: 100 }),
         ),
         ...plan.rows.map((r) => [
           cell([para(r.label, { bold: true })], sw[0], { borders: "bottom" }),
           cell([para(r.amount > 0 ? inr(r.amount) : "-", { align: "right" })], sw[1], { borders: "bottom" }),
-          // Black and grey; red only for an instalment that is overdue.
           cell(
             [para(`${r.state === "received" ? "✓ " : ""}${planWords(r)}`, { bold: r.state === "received" || r.state === "overdue", color: r.state === "overdue" ? "AD2A21" : undefined })],
             sw[2],
@@ -236,26 +248,27 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   const stampWidth = 2200;
   const stamp = pictures.stamp
     ? new Paragraph({ alignment: "center", children: [picture(pictures.stamp, 105, 105)] })
-    : para(`For ${company.name}`, { align: "center", color: MUTED });
+    : para(`For ${company.name}`, { align: "center", color: muted });
   blocks.push(
+    para("", { borderBottom: { color: line, size: 4 }, after: 100 }),
     table(
       [CONTENT - stampWidth, stampWidth],
       [[
-        cell(left.length ? left : [para("")], CONTENT - stampWidth, { borders: proforma ? "all" : "none", padding: proforma ? 140 : 0 }),
+        cell(left.length ? left : [para("")], CONTENT - stampWidth, { shade: !quote && left.length ? panel : undefined, padding: !quote && left.length ? 120 : 0 }),
         cell([stamp], stampWidth, { middle: true }),
       ]],
     ),
     gap(120),
   );
-  if (!rateCol && doc.notes) blocks.push(para(doc.notes, { color: MUTED, after: 120 }));
-  if (company.terms) blocks.push(para(company.terms, { color: MUTED, after: 120 }));
+  if (!rateCol && doc.notes) blocks.push(para(doc.notes, { color: muted, after: 120 }));
+  if (company.terms) blocks.push(para(company.terms, { color: muted, after: 120 }));
 
   if (doc.cancelled) blocks.unshift(para((doc.cancelledLabel ?? "Cancelled").toUpperCase(), { bold: true, size: 16, color: "AD2A21", align: "right", after: 120 }));
 
   const file = new Document({
     creator: company.name,
     title: `${doc.title} ${doc.number ?? ""}`.trim(),
-    styles: { default: { document: { run: { font: FONT, size: 18 } } } },
+    styles: { default: { document: { run: { font: FONT, size: 18, color: ink } } } },
     sections: [
       {
         // The first page has no running header; later pages say which bill they belong to.
@@ -264,9 +277,9 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
           page: { size: { width: PAGE.width, height: PAGE.height }, margin: { top: 720, bottom: 720, left: PAGE.margin, right: PAGE.margin, header: 360, footer: 360 } },
         },
         headers: {
-          first: new Header({ children: [] }),
+          first: new Header({ children: [para("", { size: 4, borderBottom: { color: hex(billPalette.accent), size: 22 } })] }),
           default: new Header({
-            children: [para(`${doc.title} ${doc.number ?? ""}${client ? ` · ${client.name}` : ""} · continued`.replace("  ", " "), { size: 7, color: MUTED })],
+            children: [para(`${doc.title} ${doc.number ?? ""}${client ? ` · ${client.name}` : ""} · continued`.replace("  ", " "), { size: 7, color: muted })],
           }),
         },
         // Every page ends with the closing line and its page number.
@@ -285,13 +298,13 @@ function closingFooter() {
       new Paragraph({
         alignment: AlignmentType.CENTER,
         children: [
-          new TextRun({ text: "This is an electronically generated document; no signature is required.", font: FONT, size: 14, bold: true, color: MUTED }),
+          new TextRun({ text: "This is an electronically generated document; no signature is required.", font: FONT, size: 14, bold: true, color: muted }),
         ],
       }),
       new Paragraph({
         alignment: AlignmentType.RIGHT,
         children: [
-          new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], font: FONT, size: 14, color: MUTED }),
+          new TextRun({ children: ["Page ", PageNumber.CURRENT, " of ", PageNumber.TOTAL_PAGES], font: FONT, size: 14, color: muted }),
         ],
       }),
     ],
