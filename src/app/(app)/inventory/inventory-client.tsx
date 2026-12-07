@@ -1,5 +1,6 @@
 "use client";
 
+import { DateInput } from "@/components/date-input";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import Link from "@/components/link";
 import { CaretLeft, CaretRight, PencilSimple, Trash } from "@phosphor-icons/react";
@@ -518,19 +519,19 @@ export function InventoryClient({
             )}
             <div className="grid grid-cols-2 gap-4">
               <Field label="First night" htmlFor="st-first">
-                <Input
+                <DateInput
                   id="st-first"
-                  type="date"
+                  clearLabel="Clear first night"
                   value={form.firstNight}
-                  onChange={(e) => set({ firstNight: e.target.value })}
+                  onValueChange={(value) => set({ firstNight: value })}
                 />
               </Field>
               <Field label="Last night" htmlFor="st-last">
-                <Input
+                <DateInput
                   id="st-last"
-                  type="date"
+                  clearLabel="Clear last night"
                   value={form.lastNight}
-                  onChange={(e) => set({ lastNight: e.target.value })}
+                  onValueChange={(value) => set({ lastNight: value })}
                 />
               </Field>
             </div>
@@ -576,11 +577,11 @@ export function InventoryClient({
               htmlFor="st-release"
               hint="Optional. The date unsold rooms go back to the hotel."
             >
-              <Input
+              <DateInput
                 id="st-release"
-                type="date"
+                clearLabel="Clear release date"
                 value={form.releaseDate}
-                onChange={(e) => set({ releaseDate: e.target.value })}
+                onValueChange={(value) => set({ releaseDate: value })}
               />
             </Field>
             <Field
@@ -735,10 +736,10 @@ function RoomPanel({
         ) : null}
         <form onSubmit={stop} className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
           <Field label="First night" htmlFor="ss-first">
-            <Input id="ss-first" type="date" value={first} onChange={(e) => setFirst(e.target.value)} />
+            <DateInput id="ss-first" clearLabel="Clear first night" value={first} onValueChange={(value) => setFirst(value)} />
           </Field>
           <Field label="Last night" htmlFor="ss-last">
-            <Input id="ss-last" type="date" value={last} onChange={(e) => setLast(e.target.value)} />
+            <DateInput id="ss-last" clearLabel="Clear last night" value={last} onValueChange={(value) => setLast(value)} />
           </Field>
           <Button type="submit" disabled={pending || !first}>
             Stop

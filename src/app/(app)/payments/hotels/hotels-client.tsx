@@ -1,5 +1,6 @@
 "use client";
 
+import { DateInput } from "@/components/date-input";
 import { useCallback, useState } from "react";
 import { Button, ErrorText, Field, Input, Select, StatusBadge, Textarea, cx } from "@/components/ui";
 import { useEvery } from "@/components/live";
@@ -421,7 +422,7 @@ function HotelPaymentForm({
           </Select>
         </Field>
         <Field label="Date paid" htmlFor="hp-date">
-          <Input id="hp-date" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+          <DateInput id="hp-date" clearLabel="Clear date paid" value={paidOn} onValueChange={(value) => setPaidOn(value)} />
         </Field>
         <Field label="Paid by" htmlFor="hp-company" hint="Optional. Which of your companies paid.">
           <Select id="hp-company" value={companyId} onChange={(e) => setCompanyId(e.target.value)}>

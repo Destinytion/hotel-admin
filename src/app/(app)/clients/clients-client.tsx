@@ -1,5 +1,6 @@
 "use client";
 
+import { DateInput } from "@/components/date-input";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "@/components/link";
 import { useRouter } from "next/navigation";
@@ -659,11 +660,11 @@ function ClientPanel({
           />
           <div className="flex items-end gap-2">
             <Field label="Follow up on" htmlFor="followUp" className="flex-1">
-              <Input
+              <DateInput
                 id="followUp"
-                type="date"
+                clearLabel="Clear follow-up date"
                 value={followUpOn}
-                onChange={(e) => setFollowUpOn(e.target.value)}
+                onValueChange={(value) => setFollowUpOn(value)}
               />
             </Field>
             <Button type="submit" disabled={pending || !note.trim()}>

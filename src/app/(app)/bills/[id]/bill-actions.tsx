@@ -1,5 +1,6 @@
 "use client";
 
+import { DateInput } from "@/components/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, ErrorText, Field, Input, Select, cx } from "@/components/ui";
@@ -252,7 +253,7 @@ export function BillActions({
               </Select>
             </Field>
             <Field label="Date received" htmlFor="pay-date">
-              <Input id="pay-date" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+              <DateInput id="pay-date" clearLabel="Clear date received" value={paidOn} onValueChange={(value) => setPaidOn(value)} />
             </Field>
             <Field label="Reference" htmlFor="pay-ref" hint="Optional. UTR, cheque number or similar.">
               <Input id="pay-ref" value={reference} onChange={(e) => setReference(e.target.value)} />

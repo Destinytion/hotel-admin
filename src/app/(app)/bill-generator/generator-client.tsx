@@ -1,5 +1,6 @@
 "use client";
 
+import { DateInput } from "@/components/date-input";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "@/components/link";
 import { useRouter } from "next/navigation";
@@ -525,7 +526,7 @@ function GeneratorForm({
       if (s.companyId && options.companies.some((c) => c.id === s.companyId)) setCompanyId(s.companyId);
       if (s.formatId) setFormatId(s.formatId);
       if (s.billTo) setBillTo(s.billTo);
-      if (s.billDate) setBillDate(s.billDate);
+      if (typeof s.billDate === "string") setBillDate(s.billDate);
       setTaxPercent(Number(s.taxPercent ?? 0));
       setDiscount(Number(s.discount ?? 0));
       setDiscountMode(s.discountMode === "amount" ? "amount" : "percent");
@@ -676,13 +677,13 @@ function GeneratorForm({
                 </Select>
               </Field>
               <Field label={quote ? "Date" : "Bill date"} htmlFor="billDate">
-                <Input
+                <DateInput
                   id="billDate"
-                  type="date"
+                  clearLabel="Clear bill date"
                   value={billDate}
-                  onChange={(e) => {
+                  onValueChange={(value) => {
                     touch();
-                    setBillDate(e.target.value);
+                    setBillDate(value);
                   }}
                 />
               </Field>
@@ -794,10 +795,10 @@ function GeneratorForm({
                   <CityPicker value={details.placeOfSupply} onChange={(placeOfSupply) => setDetail({ placeOfSupply })} />
                 ) : null}
                 <Field label="Check-in Date" htmlFor="d-in" className="min-w-0">
-                  <Input id="d-in" type="date" className="min-w-0" value={details.checkIn} onChange={(e) => setDetail({ checkIn: e.target.value })} />
+                  <DateInput id="d-in" clearLabel="Clear check-in date" className="min-w-0" value={details.checkIn} onValueChange={(value) => setDetail({ checkIn: value })} />
                 </Field>
                 <Field label="Check-out Date" htmlFor="d-out" className="min-w-0" hint={stay ? `${stay} night${stay === 1 ? "" : "s"}` : undefined}>
-                  <Input id="d-out" type="date" className="min-w-0" value={details.checkOut} onChange={(e) => setDetail({ checkOut: e.target.value })} />
+                  <DateInput id="d-out" clearLabel="Clear check-out date" className="min-w-0" value={details.checkOut} onValueChange={(value) => setDetail({ checkOut: value })} />
                 </Field>
                 <Field label="Hotel Name" htmlFor="d-hotel">
                   <Input id="d-hotel" value={details.hotelName} onChange={(e) => setDetail({ hotelName: e.target.value })} />
@@ -991,7 +992,7 @@ function GeneratorForm({
                       </Field>
                       {/* A date makes Home remind you before it is due; words cover "at check-in". */}
                       <Field label={i === 0 ? "Due date" : ""} htmlFor={`sch-${i}-date`} className="row-start-2 sm:row-start-auto">
-                        <Input id={`sch-${i}-date`} aria-label="Due date" type="date" value={r.dueOn} onChange={(e) => setScheduleRow(i, { dueOn: e.target.value })} />
+                        <DateInput id={`sch-${i}-date`} aria-label="Due date" clearLabel="Clear installment due date" value={r.dueOn} onValueChange={(value) => setScheduleRow(i, { dueOn: value })} />
                       </Field>
                       <Field label={i === 0 ? "Or in words" : ""} htmlFor={`sch-${i}-due`} className="col-span-2 row-start-2 sm:col-span-1 sm:row-start-auto">
                         <Input id={`sch-${i}-due`} aria-label="When, in words" placeholder="At check-in" value={r.due} onChange={(e) => setScheduleRow(i, { due: e.target.value })} />
@@ -1249,11 +1250,11 @@ function LineEditor({
         {showDates ? (
           <>
             <Field label="Check-in" htmlFor={`${p}-in`}>
-              <Input
+              <DateInput
                 id={`${p}-in`}
-                type="date"
+                clearLabel="Clear room check-in date"
                 value={line.checkIn}
-                onChange={(e) => onChange({ checkIn: e.target.value }, true)}
+                onValueChange={(value) => onChange({ checkIn: value }, true)}
               />
             </Field>
             <Field label="Nights" htmlFor={`${p}-nights`}>

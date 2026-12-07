@@ -1,8 +1,9 @@
 "use client";
 
+import { DateInput } from "@/components/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Input, Select } from "@/components/ui";
+import { Button, Select } from "@/components/ui";
 import { PRESETS, type Range } from "@/lib/ranges";
 
 /*
@@ -78,13 +79,13 @@ export function ReportFilters({
             <label htmlFor="rf-from" className="text-ui font-medium text-fg-2">
               From
             </label>
-            <Input id="rf-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <DateInput id="rf-from" clearLabel="Clear start date" value={from} onValueChange={(value) => setFrom(value)} />
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="rf-to" className="text-ui font-medium text-fg-2">
               To
             </label>
-            <Input id="rf-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            <DateInput id="rf-to" clearLabel="Clear end date" value={to} onValueChange={(value) => setTo(value)} />
           </div>
           <Button type="submit" disabled={!from || !to}>
             Show

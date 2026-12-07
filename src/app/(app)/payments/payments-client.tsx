@@ -1,5 +1,6 @@
 "use client";
 
+import { DateInput } from "@/components/date-input";
 import { useMemo, useState } from "react";
 import Link from "@/components/link";
 import {
@@ -413,7 +414,7 @@ function AdvanceForm({
             </Select>
           </Field>
           <Field label="Date received" htmlFor="adv-date">
-            <Input id="adv-date" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+            <DateInput id="adv-date" clearLabel="Clear date received" value={paidOn} onValueChange={(value) => setPaidOn(value)} />
           </Field>
           <Field label="Reference" htmlFor="adv-ref" hint="Optional. UTR, cheque number or similar.">
             <Input id="adv-ref" value={reference} onChange={(e) => setReference(e.target.value)} />
