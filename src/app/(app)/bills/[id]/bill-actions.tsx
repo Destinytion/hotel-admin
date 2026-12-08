@@ -205,6 +205,8 @@ export function BillActions({
       {canPay ? (
         <Button
           variant="primary"
+          data-phone-wide
+          className="max-md:order-first max-md:h-12 max-md:basis-full max-md:text-[16px]"
           onClick={() => {
             setError("");
             setSaved(null);

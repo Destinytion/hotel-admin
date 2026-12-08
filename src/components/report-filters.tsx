@@ -3,7 +3,7 @@
 import { DateInput } from "@/components/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Select } from "@/components/ui";
+import { Button, Select, chip } from "@/components/ui";
 import { PRESETS, type Range } from "@/lib/ranges";
 
 /*
@@ -44,7 +44,27 @@ export function ReportFilters({
 
   return (
     <div className="flex flex-wrap items-end gap-3 px-4 py-3 md:px-6">
-      <div className="flex flex-col gap-1.5">
+      {/* Phone: the dates are a row of chips that slides sideways; the box below is for wider screens. */}
+      <div data-range-chips role="group" aria-label="Dates" className="-mx-4 flex w-screen gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:hidden">
+        {PRESETS.map((p) => (
+          <button
+            key={p.key}
+            type="button"
+            aria-pressed={!custom && range.key === p.key}
+            onClick={() => {
+              setCustom(false);
+              go({ range: p.key });
+            }}
+            className={chip(!custom && range.key === p.key)}
+          >
+            {p.label}
+          </button>
+        ))}
+        <button type="button" aria-pressed={custom} onClick={() => setCustom(true)} className={chip(custom)}>
+          Pick dates
+        </button>
+      </div>
+      <div className="flex flex-col gap-1.5 max-md:hidden">
         <label htmlFor="rf-range" className="text-ui font-medium text-fg-2">
           Dates
         </label>

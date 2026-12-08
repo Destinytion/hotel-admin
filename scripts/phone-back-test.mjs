@@ -31,7 +31,8 @@ async function back() {
   await me.eval("history.back()");
   await pause(700);
 }
-const where = () => me.eval("location.pathname + location.search");
+// The screen, not its whole address: a bill that saves itself as a draft changes the address of the form it is on.
+const where = () => me.eval("location.pathname");
 
 try {
   await me.start();

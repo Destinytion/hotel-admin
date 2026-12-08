@@ -258,7 +258,6 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
 
   return (
     <GeneratorClient
-      key={draft?.id ?? `new-${clientId}-${initialLayout ?? ""}`}
       options={options}
       draft={draft}
       today={todayISO()}

@@ -10,7 +10,7 @@
 # Microsoft Edge, and `npm install`. Output and screenshots go to test-output/.
 
 param(
-  [string[]]$Suites = @("workflow", "access", "items", "formats", "receipts", "reports", "extras", "zoho", "multi-user", "flow", "back"),
+  [string[]]$Suites = @("workflow", "access", "items", "formats", "receipts", "reports", "extras", "zoho", "multi-user", "flow", "back", "autosave"),
   [switch]$NoBuild
 )
 $ErrorActionPreference = "Stop"
@@ -47,6 +47,8 @@ $plan = @{
   "flow"       = @{ users = $owner; inventory = $true; seed = $true; script = "flow-dry-run"; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
   # On a phone, Back closes a sheet, a list or a panel instead of leaving the screen.
   "back"       = @{ users = $owner; seed = $true; script = "phone-back-test"; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
+  # A bill saves itself as a draft while it is typed, and Start fresh clears it.
+  "autosave"   = @{ users = $owner; seed = $true; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
 }
 
 if (-not $NoBuild) {

@@ -1,7 +1,7 @@
 "use client";
 
 import { DateInput } from "@/components/date-input";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "@/components/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Trash, X } from "@phosphor-icons/react";
@@ -16,8 +16,10 @@ import {
   Textarea,
   cx,
 } from "@/components/ui";
+import { A4Fit, PreviewSwitch, type PreviewMode } from "@/components/a4-fit";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { ConflictNotice, useEvery } from "@/components/live";
+import { PHONE } from "@/components/back-closes";
 import { PhoneSheet, openSheetOf, phoneCard, phoneLines } from "@/components/phone-sheet";
 import {
   GSTIN_HELP,
@@ -189,7 +191,23 @@ type Props = {
 */
 export function GeneratorClient(props: Props) {
   const [round, setRound] = useState(0);
-  return <GeneratorForm key={round} {...props} onLoadLatest={() => setRound((n) => n + 1)} />;
+  /*
+    Which bill the page is showing: a draft, or a new one. When that changes
+    the form starts again from what the page sends. One change is not a new
+    bill: a new form that saved itself as a draft is still the same form, with
+    what is being typed in it, so it carries on (it "adopted" that draft).
+  */
+  const identity = props.draft?.id ?? `new-${props.initialClientId}-${props.initialLayout ?? ""}`;
+  const [shown, setShown] = useState(identity);
+  const [adopted, setAdopted] = useState("");
+  if (identity !== shown) {
+    setShown(identity);
+    if (identity !== adopted) {
+      setAdopted("");
+      setRound((n) => n + 1);
+    }
+  }
+  return <GeneratorForm key={round} {...props} onAdopt={setAdopted} onLoadLatest={() => setRound((n) => n + 1)} />;
 }
 
 function GeneratorForm({
@@ -200,7 +218,8 @@ function GeneratorForm({
   initialLayout,
   description,
   onLoadLatest,
-}: Props & { onLoadLatest: () => void }) {
+  onAdopt,
+}: Props & { onLoadLatest: () => void; onAdopt: (billId: string) => void }) {
   const router = useRouter();
   const nextId = useRef((draft?.lines.length ?? 0) + 1);
   const requestNo = useRef<Record<number, number>>({});
@@ -212,6 +231,8 @@ function GeneratorForm({
   const [freshLine, setFreshLine] = useState<number | null>(null);
   const [freshRow, setFreshRow] = useState(-1);
   // Where the form was scrolled to when Preview was pressed in the bottom bar, to come back to the same place.
+  // On a phone the preview is the whole A4 page, or the same bill laid out to read; the switch is in the preview's bottom bar.
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("page");
   const editScroll = useRef(0);
   function showPreview() {
     editScroll.current = window.scrollY;
@@ -452,7 +473,7 @@ function GeneratorForm({
   useEvery(15, recheck);
 
   // Someone else saved this same draft after it was opened here.
-  const stale = Boolean(draft && billId === draft.id && !pending && draft.version !== version);
+  const stale = Boolean(draft && billId === draft.id && !pending && (version === undefined || draft.version > version));
 
   const payload = () => ({
     id: billId,
@@ -573,20 +594,39 @@ function GeneratorForm({
     }
     setPending(false);
     setSaved("Draft saved.");
-    if (!billId) {
-      setBillId(result.data.id);
-      router.replace(`/bill-generator?bill=${result.data.id}`);
-    }
+    if (!billId) becomeDraft(result.data.id);
   }
 
-  async function removeDraft() {
-    if (!billId) return;
+  /** A new bill has just been saved as a draft: the form carries on as that draft, and the address says so. */
+  function becomeDraft(id: string) {
+    setBillId(id);
+    onAdopt(id);
+    window.history.replaceState(null, "", `/bill-generator?bill=${id}`);
+  }
+
+  /*
+    Start fresh: everything typed is cleared, the draft it was saved as (if
+    any) is deleted, and a blank form opens in the same format.
+  */
+  const [confirmFresh, setConfirmFresh] = useState(false);
+  async function startFresh() {
     setPending(true);
-    const result = await deleteDraft(billId);
-    setPending(false);
-    if (!result.ok) return setError(result.error);
+    if (billId) {
+      const result = await deleteDraft(billId);
+      if (!result.ok) {
+        setPending(false);
+        setConfirmFresh(false);
+        return setError(result.error);
+      }
+    }
     clearAutosave();
-    router.replace("/bill-generator");
+    try {
+      localStorage.removeItem("bill-autosave:new");
+    } catch {}
+    // A blank form in the same format. Stays busy until it opens.
+    router.replace(`/bill-generator?format=${layout}`);
+    // The page was not showing a saved draft, so it has nothing new to send: the form is started again here.
+    if (!draft) onLoadLatest();
   }
 
   /*
@@ -619,6 +659,57 @@ function GeneratorForm({
     },
     () => null,
   );
+  /*
+    Saving by itself. Once the bill has a client and a charge, it is saved as a
+    draft a moment after the typing stops, and again after each change, so it
+    is there for the team and on any other device. It waits while the client's
+    name is being typed (a half-typed name would be saved as a new client) and,
+    on a phone, while a sheet is open. A save that is refused (a phone number
+    half typed, say) is not shown as a mistake and not tried again until
+    something changes; Save draft says what is wrong.
+  */
+  const [auto, setAuto] = useState<"idle" | "saving" | "failed">("idle");
+  const [autoRetry, setAutoRetry] = useState(0);
+  const refused = useRef("");
+  const latest = useRef(snapshotJson);
+  useEffect(() => {
+    latest.current = snapshotJson;
+  }, [snapshotJson]);
+  const canAutosave = dirty && !pending && !confirming && !stale && auto !== "saving" && billTo.name.trim() !== "" && lines.length > 0;
+  const saveQuietly = useEffectEvent(async () => {
+    const typingName = document.activeElement instanceof HTMLElement && document.activeElement.id === "client";
+    // Sheets exist only on a phone; on a wide screen a line just added counts as "open" but nothing is covering the form.
+    const sheetOpen = window.matchMedia(PHONE).matches && Boolean(document.querySelector("[data-phone-sheet-panel=open]"));
+    if (typingName || sheetOpen) return setAutoRetry((n) => n + 1);
+    const sent = snapshotJson;
+    if (refused.current === sent) return;
+    setAuto("saving");
+    const result = await saveBill(payload(), false, true);
+    if (!result.ok) {
+      refused.current = sent;
+      setAuto("failed");
+      // Someone else changed this draft: fetch theirs so the choice can be offered.
+      if (result.conflict) router.refresh();
+      return;
+    }
+    refused.current = "";
+    setVersion(result.data.version);
+    setAuto("idle");
+    // Typed more while it was saving: that is saved next, so the form is still unsaved for now.
+    if (latest.current === sent) {
+      clearAutosave();
+      setDirty(false);
+      setSaved("Draft saved.");
+    }
+    if (!billId) becomeDraft(result.data.id);
+  });
+  useEffect(() => {
+    if (!canAutosave) return;
+    const timer = setTimeout(() => void saveQuietly(), 2500);
+    return () => clearTimeout(timer);
+  }, [canAutosave, snapshotJson, autoRetry]);
+  const busy = pending || auto === "saving";
+
   const [restoreDismissed, setRestoreDismissed] = useState(false);
   const offerRestore = !dirty && !restoreDismissed && stored !== null && stored !== snapshotJson;
   const clearAutosave = () => {
@@ -709,17 +800,30 @@ function GeneratorForm({
           </Link>
         }
         actions={
-          billId ? (
+          confirmFresh ? (
             <>
-              <Button variant="ghost" onClick={removeDraft} disabled={pending}>
-                Delete draft
+              <span className="text-ui text-fg-2">{billId ? "Delete this draft and start again?" : "Clear everything typed?"}</span>
+              <Button onClick={() => setConfirmFresh(false)} disabled={busy}>
+                Keep
               </Button>
-              <Link
-                href="/bill-generator"
-                className="inline-flex h-11 items-center rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken md:h-9"
-              >
-                New invoice
-              </Link>
+              <Button variant="primary" data-start-fresh-yes onClick={startFresh} disabled={busy}>
+                {pending ? "Clearing" : "Yes, start fresh"}
+              </Button>
+            </>
+          ) : billId || dirty ? (
+            <>
+              {/* Clears the bill, and deletes the draft it was saved as. */}
+              <Button variant="ghost" data-start-fresh onClick={() => setConfirmFresh(true)} disabled={busy}>
+                Start fresh
+              </Button>
+              {billId ? (
+                <Link
+                  href="/bill-generator"
+                  className="inline-flex h-11 items-center rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken md:h-9"
+                >
+                  New invoice
+                </Link>
+              ) : null}
             </>
           ) : null
         }
@@ -1310,7 +1414,9 @@ function GeneratorForm({
             ) : null}
             <div className="flex flex-wrap items-center gap-3 max-md:gap-2">
               <div className="mr-auto min-w-0">
-                <p className="text-ui text-fg-3">{saved || "Total"}</p>
+                <p data-save-state className="text-ui text-fg-3">
+                  {auto === "saving" ? "Saving" : auto === "failed" && dirty ? "Not saved yet" : saved || "Total"}
+                </p>
                 <p className="text-title font-semibold tracking-tight text-fg tabular-nums">{inr(total)}</p>
               </div>
               {confirming ? (
@@ -1339,10 +1445,10 @@ function GeneratorForm({
                     ) : null}
                     It gets a number and can&rsquo;t be edited after.
                   </p>
-                  <Button onClick={() => setConfirming(false)} disabled={pending}>
+                  <Button onClick={() => setConfirming(false)} disabled={busy}>
                     Back
                   </Button>
-                  <Button variant="primary" data-create onClick={() => save(true)} disabled={pending}>
+                  <Button variant="primary" data-create onClick={() => save(true)} disabled={busy}>
                     {pending ? "Creating" : `Create ${docWord}`}
                   </Button>
                 </>
@@ -1352,10 +1458,10 @@ function GeneratorForm({
                   <button type="button" data-preview-link onClick={showPreview} className="inline-flex h-11 items-center rounded-md px-2 text-body font-medium text-accent active:bg-sunken lg:hidden">
                     Preview
                   </button>
-                  <Button onClick={() => save(false)} disabled={pending}>
+                  <Button onClick={() => save(false)} disabled={busy}>
                     {pending ? "Saving" : "Save draft"}
                   </Button>
-                  <Button variant="primary" data-submit onClick={askToFinalise} disabled={pending}>
+                  <Button variant="primary" data-submit onClick={askToFinalise} disabled={busy}>
                     Submit
                   </Button>
                 </>
@@ -1365,13 +1471,17 @@ function GeneratorForm({
         </div>
 
         {/* ---------- preview ---------- */}
-        <div className={cx("border-line bg-canvas lg:border-l", view === "edit" && "hidden lg:block")}>
+        <div className={cx("min-w-0 border-line bg-canvas lg:border-l", view === "edit" && "hidden lg:block")}>
           <div className="p-4 md:p-6 lg:sticky lg:top-0 lg:max-h-dvh lg:overflow-auto">
-            <BillPaper data={paper} />
+            {/* Where the preview is a tab of its own, the A4 page is shown whole, shrunk to fit. The PDF link is for a draft with nothing unsaved. */}
+            <A4Fit mode={previewMode} pdfUrl={billId && !dirty && auto !== "saving" ? `/api/bills/${billId}?as=pdf&inline=1` : null}>
+              <BillPaper data={paper} />
+            </A4Fit>
           </div>
           {/* Phone: back to the form from the foot of the preview, at the place it was left. */}
-          <div className="sticky bottom-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
-            <Button data-back-to-edit className="w-full" onClick={backToEdit}>
+          <div className="sticky bottom-0 flex items-center gap-2 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
+            <PreviewSwitch mode={previewMode} onChange={setPreviewMode} />
+            <Button data-back-to-edit className="min-w-0 flex-1" onClick={backToEdit}>
               Back to edit
             </Button>
           </div>

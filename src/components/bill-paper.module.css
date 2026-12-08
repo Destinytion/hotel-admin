@@ -16,6 +16,11 @@
   }
 }
 
+/* In the A4 preview the sheet has the height of an A4 page as well as its width. */
+:global([data-a4]) .paper {
+  min-height: 1123px;
+}
+
 @page bill {
   size: A4 portrait;
   margin: 12mm;

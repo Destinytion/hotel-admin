@@ -43,7 +43,7 @@ export function ServicesClient({ services }: { services: Service[] }) {
 
   return (
     <section className="border-t border-line px-4 py-5 md:px-6">
-      <div className="flex items-end justify-between gap-3">
+      <div className="flex items-end justify-between gap-3 max-md:flex-col max-md:items-start">
         <div>
           <h2 className="text-body font-semibold text-fg">Services</h2>
           <p className="text-ui text-fg-2">

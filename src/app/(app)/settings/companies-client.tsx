@@ -172,7 +172,7 @@ export function CompaniesClient({ companies }: { companies: Company[] }) {
 
   return (
     <section className="px-4 py-5 md:px-6">
-      <div className="flex items-end justify-between gap-3">
+      <div className="flex items-end justify-between gap-3 max-md:flex-col max-md:items-start">
         <div>
           <h2 className="text-body font-semibold text-fg">Companies</h2>
           <p className="text-ui text-fg-2">These appear in the Bill from dropdown.</p>

@@ -49,12 +49,14 @@ function toggleTheme() {
 const isActive = (pathname: string, href: string) =>
   href === "/" ? pathname === "/" : pathname.startsWith(href);
 
-/** What the round New button on a phone offers, each opening the form in that format. */
+/** What the round New button on a phone offers: a document in each format, or money taken before there is a bill. */
 const NEW = [
-  { layout: "quotation", label: "Quotation", hint: "A price for the client to accept" },
-  { layout: "proforma", label: "Proforma invoice", hint: "Ask for payment before the stay" },
-  { layout: "gst", label: "GST invoice", hint: "The final bill, with GSTINs" },
-  { layout: "non-gst", label: "Non-GST bill", hint: "For a client without GST" },
+  { href: "/bill-generator?format=quotation", label: "Quotation", hint: "A price for the client to accept" },
+  { href: "/bill-generator?format=proforma", label: "Proforma invoice", hint: "Ask for payment before the stay" },
+  { href: "/bill-generator?format=gst", label: "GST invoice", hint: "The final bill, with GSTINs" },
+  { href: "/bill-generator?format=non-gst", label: "Non-GST bill", hint: "For a client without GST" },
+  // Opens Payments with the advance form ready.
+  { href: "/payments?advance=new", label: "Advance payment", hint: "Money received before there is a bill" },
 ];
 
 /** On a phone the bottom bar holds three screens and New; the rest open from "More". */
@@ -189,14 +191,14 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
           <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="absolute inset-0 bg-[rgb(0_0_0/0.45)]" />
           <nav
             id="new-menu"
-            aria-label="What are you making?"
+            aria-label="New"
             className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
           >
-            <p className="px-5 pt-4 pb-2 text-[17px] font-semibold text-fg">What are you making?</p>
+            <p className="px-5 pt-4 pb-2 text-[17px] font-semibold text-fg">What do you want to add?</p>
             <ul className="divide-y divide-line">
               {NEW.map((item) => (
-                <li key={item.layout}>
-                  <Link href={`/bill-generator?format=${item.layout}`} replace onClick={go} className="flex min-h-15 flex-col justify-center px-5 py-2.5 active:bg-sunken">
+                <li key={item.href}>
+                  <Link href={item.href} replace onClick={go} className="flex min-h-15 flex-col justify-center px-5 py-2.5 active:bg-sunken">
                     <span className="text-[16px] font-semibold text-fg">{item.label}</span>
                     <span className="text-body text-fg-2">{item.hint}</span>
                   </Link>

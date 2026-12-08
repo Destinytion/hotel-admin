@@ -69,6 +69,13 @@
   --bad-soft: #321a1a;
 }
 
+/*
+  Inside an A4 preview (see a4-fit.tsx) the bill is drawn at its full paper
+  width even on a phone, so it takes its wide-screen layout there whatever
+  the width of the screen: `sm:p-9 a4:p-9`.
+*/
+@custom-variant a4 (&:where([data-a4] *));
+
 @theme {
   --color-*: initial;
   --radius-*: initial;

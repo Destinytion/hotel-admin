@@ -277,7 +277,8 @@ try {
   await waitFor("location.pathname === '/bill-generator' && location.search.includes('bill=')");
   record("quotation can be turned into a bill draft", await waitFor(hasText("Edit draft")));
   await ready("#company");
-  await clickText("Delete draft");
+  await clickText("Start fresh");
+  await clickText("Yes, start fresh");
   record("draft can be deleted", await waitFor("location.pathname === '/bill-generator' && !location.search.includes('bill=')"));
 
   // ---- cancel puts rooms back ----

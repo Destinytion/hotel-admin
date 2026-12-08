@@ -111,7 +111,12 @@ export async function checkAvailability(roomTypeId: string, checkIn: string, sta
 }
 
 /** Saves a draft, or saves and finalises in one step. */
-export async function saveBill(input: BillInput, finalise: boolean) {
+/*
+  `quiet` is for the saves the form makes by itself while a draft is being
+  typed. The first one, which makes the draft, is recorded in Activity like
+  any other; the ones after it are not, or Activity would fill with them.
+*/
+export async function saveBill(input: BillInput, finalise: boolean, quiet = false) {
   return run(async () => {
     const user = await requireUser();
 
@@ -532,7 +537,7 @@ export async function saveBill(input: BillInput, finalise: boolean) {
         }
       }
 
-      await logActivity(tx, {
+      if (finalise || !quiet || !input.id) await logActivity(tx, {
         userId: user.id,
         action: finalise ? "finalised" : "saved a draft of",
         entity: "bill",

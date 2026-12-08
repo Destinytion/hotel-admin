@@ -59,9 +59,9 @@ export function ActivityClient({ rows }: { rows: ActivityRow[] }) {
             </h2>
             <ul className="divide-y divide-line">
               {group.items.map((r) => (
-                <li key={r.id} className="flex items-baseline gap-3 px-4 py-2.5 md:px-6">
-                  <span className="w-16 shrink-0 text-ui text-fg-3 tabular-nums">{r.time}</span>
-                  <p className="min-w-0 flex-1 text-body text-fg">
+                <li key={r.id} className="flex items-baseline gap-3 px-4 py-2.5 max-md:flex-col-reverse max-md:gap-0.5 md:px-6">
+                  <span className="w-16 shrink-0 text-ui text-fg-3 tabular-nums max-md:w-auto">{r.time}</span>
+                  <p className="min-w-0 flex-1 text-body text-fg max-md:text-[15px]">
                     <span className="font-medium">{r.who}</span> {r.action}{" "}
                     {r.href ? (
                       <Link href={r.href} className="text-accent hover:underline">

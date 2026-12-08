@@ -62,6 +62,13 @@ export function Field({
   );
 }
 
+/** A filter chip on a phone: a pill that is dark when picked. Rows of them slide sideways. */
+export const chip = (picked: boolean) =>
+  cx(
+    "inline-flex h-10 min-w-12 shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-3.5 text-body font-medium",
+    picked ? "border-ink bg-ink text-on-ink" : "border-line bg-surface text-fg-2",
+  );
+
 const buttonBase =
   "inline-flex h-11 md:h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-body font-medium transition-colors duration-150 active:translate-y-px disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -205,7 +212,8 @@ export function PageHeader({
           <p className="text-ui text-fg-2">{description}</p>
         ) : null}
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {/* A button marked data-phone-wide (the main thing to do) gets a full row of its own on a phone. */}
+      {actions ? <div className="flex flex-wrap items-center gap-2 max-md:has-[[data-phone-wide]]:w-full">{actions}</div> : null}
     </header>
   );
 }

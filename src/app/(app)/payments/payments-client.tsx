@@ -193,9 +193,12 @@ export function PaymentsClient({
                   <option key={m}>{m}</option>
                 ))}
               </Select>
-              {advanceButton}
+              {/* Wide screens: at the end of the filters. On a phone that row slides sideways, which would hide it. */}
+              <span className="contents max-md:hidden">{advanceButton}</span>
             </div>
           </div>
+          {/* Phone: a full-width button of its own, under the filters. */}
+          <div data-phone-advance className="md:hidden [&>button]:h-12 [&>button]:w-full [&>button]:text-[16px]">{advanceButton}</div>
 
           <ReportTable
             id="payments"
