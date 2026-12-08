@@ -2,6 +2,7 @@
 
 import { useEffect, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
+import { useBackCloses } from "@/components/back-closes";
 import { Button } from "@/components/ui";
 
 /** Panel that slides over the right edge. Full screen on a phone. */
@@ -18,6 +19,9 @@ export function SidePanel({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  // On a phone the panel fills the screen: Back closes it instead of leaving the page under it.
+  useBackCloses(true, onClose);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();

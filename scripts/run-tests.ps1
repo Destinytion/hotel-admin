@@ -10,7 +10,7 @@
 # Microsoft Edge, and `npm install`. Output and screenshots go to test-output/.
 
 param(
-  [string[]]$Suites = @("workflow", "access", "items", "formats", "receipts", "reports", "extras", "zoho", "multi-user", "flow"),
+  [string[]]$Suites = @("workflow", "access", "items", "formats", "receipts", "reports", "extras", "zoho", "multi-user", "flow", "back"),
   [switch]$NoBuild
 )
 $ErrorActionPreference = "Stop"
@@ -45,6 +45,8 @@ $plan = @{
   "zoho"       = @{ users = $owner; zoho = $true; args = { param($b) @($b) } }
   "multi-user" = @{ inventory = $true; users = @("Asha", "Bilal", "Chitra", "Dev" | ForEach-Object { , @($_, "$($_.ToLower())@example.com", "multi-user-pass-123") }); args = { param($b) @($b) } }
   "flow"       = @{ users = $owner; inventory = $true; seed = $true; script = "flow-dry-run"; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
+  # On a phone, Back closes a sheet, a list or a panel instead of leaving the screen.
+  "back"       = @{ users = $owner; seed = $true; script = "phone-back-test"; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
 }
 
 if (-not $NoBuild) {

@@ -19,6 +19,7 @@ import {
   UsersThree,
   Wallet,
 } from "@phosphor-icons/react";
+import { leaveByLink, useBackCloses } from "@/components/back-closes";
 import { cx } from "@/components/ui";
 import { SearchButton } from "@/components/command-palette";
 
@@ -167,6 +168,14 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
+  // Back closes the list that is open, instead of leaving the screen under it.
+  useBackCloses(open !== null, () => setOpen(null));
+  // A link in an open list takes the list's place in the history, so Back from the new screen returns here.
+  const go = () => {
+    if (open) leaveByLink();
+    setOpen(null);
+  };
+
   // While a bill is being made the bar is away: the form has its own bar, with the total and Submit.
   if (pathname.startsWith("/bill-generator")) return null;
 
@@ -187,7 +196,7 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
             <ul className="divide-y divide-line">
               {NEW.map((item) => (
                 <li key={item.layout}>
-                  <Link href={`/bill-generator?format=${item.layout}`} onClick={() => setOpen(null)} className="flex min-h-15 flex-col justify-center px-5 py-2.5 active:bg-sunken">
+                  <Link href={`/bill-generator?format=${item.layout}`} replace onClick={go} className="flex min-h-15 flex-col justify-center px-5 py-2.5 active:bg-sunken">
                     <span className="text-[16px] font-semibold text-fg">{item.label}</span>
                     <span className="text-body text-fg-2">{item.hint}</span>
                   </Link>
@@ -213,7 +222,8 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
                   <li key={item.href}>
                     <Link
                       href={item.href}
-                      onClick={() => setOpen(null)}
+                      replace
+                      onClick={go}
                       aria-current={active ? "page" : undefined}
                       className={cx("flex h-13 items-center gap-3 px-5 text-[16px]", active ? "font-medium text-fg" : "text-fg")}
                     >
@@ -251,7 +261,8 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
             <Link
               key={item.href}
               href={item.href}
-              onClick={() => setOpen(null)}
+              replace={open !== null}
+              onClick={go}
               aria-current={active ? "page" : undefined}
               // Home and Bills, then New in the middle, then Clients.
               className={cx(tabClass(active), "row-start-1", i >= 2 && "col-start-4")}

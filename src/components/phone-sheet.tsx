@@ -2,10 +2,8 @@
 
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { CaretRight, X } from "@phosphor-icons/react";
+import { PHONE, useBackCloses } from "@/components/back-closes";
 import { cx } from "@/components/ui";
-
-/** Phones are narrower than this; from here up the layout is the desktop one. */
-const PHONE = "(max-width: 767.98px)";
 
 /** Opens the sheet that holds this box, if it is in one, so the box can be shown and focused. */
 export function openSheetOf(element: Element | null) {
@@ -78,6 +76,9 @@ export function PhoneSheet({
     element.addEventListener("phone-sheet:open", onOpen);
     return () => element.removeEventListener("phone-sheet:open", onOpen);
   }, []);
+
+  // On a phone, Back closes the sheet instead of leaving the form.
+  useBackCloses(open, () => setOpen(false));
 
   // While a sheet is open on a phone the page behind it stays put, and Escape closes it.
   useEffect(() => {
