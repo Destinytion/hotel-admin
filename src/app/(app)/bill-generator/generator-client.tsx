@@ -477,7 +477,21 @@ function GeneratorForm({
   // Someone else saved this same draft after it was opened here.
   const stale = Boolean(draft && billId === draft.id && !pending && (version === undefined || draft.version > version));
 
-  const payload = () => ({
+  /** A charge that is not filled in enough to save: no room or item named yet, or no number or nights. */
+  const unfinished = (l: Line) =>
+    (l.kind === "room" && !l.manual && !l.roomTypeId) ||
+    (l.kind === "room" && l.manual && !l.description.trim()) ||
+    (l.kind !== "room" && !l.description.trim()) ||
+    !(l.quantity > 0) ||
+    !(l.nights >= 1);
+
+  /*
+    What is saved. A save the form makes by itself leaves out charges not
+    filled in yet, so one "Add room" tapped and not typed does not stop the rest
+    being saved; they are saved once they are filled in. Save draft and Submit
+    send everything and say what is missing.
+  */
+  const payload = (skipUnfinished = false) => ({
     id: billId,
     version,
     companyId,
@@ -492,7 +506,7 @@ function GeneratorForm({
     details,
     showGstin,
     schedule: quote ? schedule : [],
-    lines: lines.map((l) => ({
+    lines: (skipUnfinished ? lines.filter((l) => !unfinished(l)) : lines).map((l) => ({
       kind: l.kind,
       manual: l.manual,
       roomTypeId: l.roomTypeId,
@@ -687,7 +701,7 @@ function GeneratorForm({
     const sent = snapshotJson;
     if (refused.current === sent) return;
     setAuto("saving");
-    const result = await saveBill(payload(), false, true);
+    const result = await saveBill(payload(true), false, true);
     if (!result.ok) {
       refused.current = sent;
       setAuto("failed");

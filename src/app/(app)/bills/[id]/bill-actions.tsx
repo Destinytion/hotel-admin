@@ -198,7 +198,13 @@ export function BillActions({
       ) : null}
       {/* The next step on this document's track; it opens as a draft, so prices can still change before issuing. */}
       {convert ? (
-        <Button variant="primary" onClick={() => copy(convert.formatId)} disabled={pending}>
+        // On a phone it is outlined: Record payment, done first, is the one dark button there. Converting comes after the stay.
+        <Button
+          variant="primary"
+          onClick={() => copy(convert.formatId)}
+          disabled={pending}
+          className="max-md:border max-md:border-line max-md:bg-surface max-md:text-fg max-md:hover:bg-sunken"
+        >
           {pending ? "Opening" : convert.label}
         </Button>
       ) : null}

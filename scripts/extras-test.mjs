@@ -590,7 +590,8 @@ try {
   await me.goto("/");
   await me.eval("document.querySelector('[data-more-tab]').click()");
   const more = await me.eval("[...document.querySelectorAll('#more-menu a')].map((a) => a.innerText.trim()).join(', ')");
-  record("More on the phone's bottom bar opens the other screens", ["Payments", "Reports", "Activity", "Settings"].every((x) => more.split(', ').includes(x)), more);
+  record("More on the phone's bottom bar opens the other screens", ["Clients", "Reports", "Activity", "Settings"].every((x) => more.split(', ').includes(x)) && !more.split(', ').includes("Payments"), more);
+  record("Payments is on the bottom bar itself", await me.eval("[...document.querySelectorAll('nav[aria-label=Main] a')].some((a) => a.getAttribute('href') === '/payments' && a.getBoundingClientRect().height > 0)"));
   await me.shot("phone\\more-menu");
   await me.eval("[...document.querySelectorAll('#more-menu a')].find((a) => a.innerText.trim() === 'Reports').click()");
   record("picking one goes there and closes the list", (await me.waitFor("location.pathname === '/reports'")) && !(await me.eval("Boolean(document.getElementById('more-menu'))")));

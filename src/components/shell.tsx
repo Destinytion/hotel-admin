@@ -29,9 +29,9 @@ const NAV = [
   { href: "/", label: "Home", short: "Home", icon: House, built: true, tab: true },
   { href: "/bill-generator", label: "Invoice Generator", short: "New invoice", icon: Receipt, built: true, tab: false },
   { href: "/bills", label: "Bills", short: "Bills", icon: Files, built: true, tab: true },
-  { href: "/clients", label: "Clients", short: "Clients", icon: UsersThree, built: true, tab: true },
+  { href: "/clients", label: "Clients", short: "Clients", icon: UsersThree, built: true, tab: false },
   { href: "/inventory", label: "Inventory", short: "Inventory", icon: Bed, built: true, tab: false },
-  { href: "/payments", label: "Payments", short: "Payments", icon: Wallet, built: true, tab: false },
+  { href: "/payments", label: "Payments", short: "Payments", icon: Wallet, built: true, tab: true },
   { href: "/reports", label: "Reports", short: "Reports", icon: ChartBar, built: true, tab: false },
   { href: "/activity", label: "Activity", short: "Activity", icon: ClockCounterClockwise, built: true, tab: false },
   { href: "/settings", label: "Settings", short: "Settings", icon: GearSix, built: true, tab: false },
@@ -61,9 +61,9 @@ const NEW = [
   { href: "/payments?advance=new", label: "Advance payment", hint: "Money received before there is a bill" },
 ];
 
-/** On a phone the bottom bar holds three screens and New; the rest open from "More". */
+/** On a phone the bottom bar holds Home, Bills, New and Payments; the rest open from "More". */
 const MORE = [
-  { href: "/payments", label: "Payments", icon: Wallet },
+  { href: "/clients", label: "Clients", icon: UsersThree },
   { href: "/payments/hotels", label: "Payments to hotels", icon: Buildings },
   { href: "/inventory", label: "Inventory", icon: Bed },
   { href: "/reports", label: "Reports", icon: ChartBar },
@@ -286,7 +286,8 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
       >
         {tabs.map((item, i) => {
           const Icon = item.icon;
-          const active = !open && isActive(pathname, item.href);
+          // A screen in the More list lights up More, not a tab ("Payments to hotels" is not Payments).
+          const active = !open && !inMore && isActive(pathname, item.href);
           return (
             <Link
               key={item.href}
@@ -294,7 +295,7 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
               replace={open !== null}
               onClick={go}
               aria-current={active ? "page" : undefined}
-              // Home and Bills, then New in the middle, then Clients.
+              // Home and Bills, then New in the middle, then Payments.
               className={cx(tabClass(active), "row-start-1", i >= 2 && "col-start-4")}
             >
               <Icon size={22} weight={active ? "fill" : "regular"} />
