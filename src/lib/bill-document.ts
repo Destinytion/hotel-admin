@@ -462,12 +462,13 @@ export const isBookingConfirmation = (doc: Pick<BillDoc, "layout" | "paid" | "ca
   doc.layout === "quotation" && !doc.cancelled && (doc.paid ?? 0) > 0.004;
 
 /*
-  The fixed notes printed on each document, in the user's own words. They are
-  not typed on the bill. Only three blanks change, each from a field: when the
+  The fixed notes printed on each document, in the user's own words, proofread
+  at their request (spelling, capitals and a missing "the"). They are not typed
+  on the bill. Only three blanks change, each from a field: when the
   2nd instalment is due, the occupancy the rates are for, and the hotel. A
   point whose blank is empty is left out.
 */
-export const DISPUTES_NOTE = "All Disputes are subject to Indore jurisdiction only";
+export const DISPUTES_NOTE = "All disputes are subject to Indore jurisdiction only.";
 /** Also the one note on every payment receipt. */
 export const REFUND_NOTE = "Refund only in case of event cancellation. No refund for self-cancellation.";
 
@@ -501,9 +502,9 @@ export function fixedNotes(doc: NotedDoc): FixedNotes | null {
   return {
     heading,
     points: [
-      due ? `2nd Installment should be paid ${due} or else booking will be placed on hold.` : "",
-      "Full Payment Should be paid at the time of checkin.",
-      occupancy ? `The rates are as per room ${occupancy} Occupancy.` : "",
+      due ? `2nd Installment should be paid ${due} or else the booking will be placed on hold.` : "",
+      "Full payment should be paid at the time of check-in.",
+      occupancy ? `The rates are per room, on ${occupancy} occupancy.` : "",
       REFUND_NOTE,
     ].filter(Boolean),
     lines: proforma ? [DISPUTES_NOTE] : [],
@@ -511,10 +512,10 @@ export function fixedNotes(doc: NotedDoc): FixedNotes | null {
   };
 }
 
-/** The quotation's sign-off: "Warm Regards," then the booking manager, their mobile and the company. */
+/** The quotation's sign-off: "Warm regards," then the booking manager, their mobile and the company. */
 export function signOffLines(doc: BillDoc) {
   const d = doc.details;
-  return ["Warm Regards,", d.signName.trim(), d.signPhone.trim() ? `Mob: ${d.signPhone.trim()}` : "", doc.company.name].filter(Boolean);
+  return ["Warm regards,", d.signName.trim(), d.signPhone.trim() ? `Mob: ${d.signPhone.trim()}` : "", doc.company.name].filter(Boolean);
 }
 
 /** Totals worked out the same way on the screen and on the server. */

@@ -124,7 +124,8 @@ try {
   await me.sees("Bills");
   await me.clickSel("[data-new-tab]");
   await me.waitFor("document.getElementById('new-menu')");
-  await me.eval("document.querySelector('#new-menu a').click()");
+  // The link for a new quotation, not "Continue a draft" above it.
+  await me.eval("[...document.querySelectorAll('#new-menu a')].find((a) => a.getAttribute('href') === '/bill-generator?format=quotation').click()");
   record("New, then Quotation, opens the form", await me.waitFor("location.pathname === '/bill-generator'"));
   await me.ready("#client");
   await back();

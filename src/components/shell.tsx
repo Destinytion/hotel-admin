@@ -20,6 +20,8 @@ import {
   Wallet,
 } from "@phosphor-icons/react";
 import { leaveByLink, useBackCloses } from "@/components/back-closes";
+import { myDrafts, type MyDraft } from "@/app/(app)/drafts-actions";
+import { inr } from "@/lib/format";
 import { cx } from "@/components/ui";
 import { SearchButton } from "@/components/command-palette";
 
@@ -155,6 +157,14 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   const tabs = NAV.filter((item) => item.tab);
   // Which list is open above the bar: the other screens, or what to make.
   const [open, setOpen] = useState<"more" | "new" | null>(null);
+  // This person's unfinished drafts, asked for each time the New list opens and offered at the top of it.
+  const [drafts, setDrafts] = useState<MyDraft[]>([]);
+  const openNew = () => {
+    setOpen((o) => (o === "new" ? null : "new"));
+    void myDrafts().then((result) => {
+      if (result.ok) setDrafts(result.data);
+    });
+  };
   // The screen from the More list that is open, if any: it lights up More. The longest
   // match wins, so "Payments" does not light up on "Payments to hotels".
   const current = [...more]
@@ -194,6 +204,24 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
             aria-label="New"
             className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
           >
+            {/* The list opens upward from the bar, so these arriving a moment later do not move the rows under them. */}
+            {drafts.length ? (
+              <div data-continue>
+                <p className="px-5 pt-4 pb-2 text-[17px] font-semibold text-fg">Continue a draft</p>
+                <ul className="divide-y divide-line border-b border-line">
+                  {drafts.map((d) => (
+                    <li key={d.id}>
+                      <Link href={`/bill-generator?bill=${d.id}`} replace onClick={go} className="flex min-h-15 flex-col justify-center px-5 py-2.5 active:bg-sunken">
+                        <span className="text-[16px] font-semibold text-accent [overflow-wrap:anywhere]">{d.client}</span>
+                        <span className="text-body text-fg-2">
+                          {d.format} draft, {inr(d.total)}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <p className="px-5 pt-4 pb-2 text-[17px] font-semibold text-fg">What do you want to add?</p>
             <ul className="divide-y divide-line">
               {NEW.map((item) => (
@@ -280,7 +308,7 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
           aria-label="New bill or quotation"
           aria-expanded={open === "new"}
           aria-controls="new-menu"
-          onClick={() => setOpen((o) => (o === "new" ? null : "new"))}
+          onClick={openNew}
           className="col-start-3 row-start-1 flex items-center justify-center"
         >
           <span className="grid size-11 place-items-center rounded-full bg-ink text-on-ink">

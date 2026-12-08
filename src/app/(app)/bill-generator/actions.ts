@@ -133,9 +133,9 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
     if (!validPhone(billTo.phone)) throw new UserError(PHONE_HELP);
     if (!isISODate(input.billDate)) throw new UserError("Pick the bill date.");
     if (input.id && !isUuid(input.id)) throw new UserError("That bill could not be found.");
-    if (!Array.isArray(input.lines) || input.lines.length === 0) {
-      throw new UserError("Add at least one item.");
-    }
+    if (!Array.isArray(input.lines)) throw new UserError("Add at least one item.");
+    // A draft can be saved with no charges yet: a client and a booking are worth keeping. A bill cannot be issued without one.
+    if (finalise && input.lines.length === 0) throw new UserError("Add at least one item.");
     if (input.lines.length > 100) throw new UserError("A bill can have up to 100 items.");
 
     const [[company], [format]] = await Promise.all([
@@ -367,7 +367,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         billId = created.id;
       }
 
-      await tx.insert(schema.billLines).values(
+      if (lines.length) await tx.insert(schema.billLines).values(
         lines.map((l) => ({
           billId: billId!,
           position: l.position,

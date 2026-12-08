@@ -101,6 +101,17 @@ try {
   await pause(600);
   record("with nothing offered to restore", !(await me.eval("Boolean(document.querySelector('[data-autosave]'))")));
 
+  // ---- Save draft works before there is any charge ----
+  await me.setValue("#client", `No Charges ${run}`);
+  await me.setValue("#d-hotel", "Somewhere");
+  await me.click("Save draft");
+  record("Save draft keeps a bill that has a client but no charges yet", (await saved()) && (await me.eval("location.search.includes('bill=')")) && !(await me.eval("Boolean(document.querySelector('[role=alert]')?.innerText)")), await state());
+  await me.clickSel("[data-submit]");
+  record("Submit still asks for a charge", await me.waitFor("document.body.innerText.includes('Add at least one item.')", 5000));
+  await me.clickSel("[data-start-fresh]");
+  await me.clickSel("[data-start-fresh-yes]");
+  await me.waitFor("!location.search.includes('bill=') && document.getElementById('client')?.value === ''");
+
   // ---- a save that is refused is quiet ----
   await me.setValue("#client", `Quiet ${run}`);
   await me.click("Add room");
@@ -135,6 +146,19 @@ try {
   await me.eval("history.back()");
   await pause(900);
   record("phone: one Back still leaves the form after it saved itself", (await me.eval("location.pathname")) !== "/bill-generator", await me.eval("location.pathname"));
+
+  // ---- the draft is offered where a new bill is started ----
+  await me.goto("/bills");
+  await me.sees("Bills");
+  await me.clickSel("[data-new-tab]");
+  record("phone: the New list offers the unfinished draft", await me.waitFor(`[...document.querySelectorAll('#new-menu [data-continue] a')].some((a) => a.innerText.includes(${JSON.stringify(`Phone ${NAME}`)}))`, 8000));
+  record("phone: with what it is and its total", await me.eval("document.querySelector('#new-menu [data-continue] a').innerText.includes('Quotation draft') && document.querySelector('#new-menu [data-continue] a').innerText.includes('1,890')"), await me.eval("document.querySelector('#new-menu [data-continue] a')?.innerText.replace(/\s+/g, ' ')"));
+  record("phone: a new bill is still in the list under it", (await me.eval("document.querySelectorAll('#new-menu a').length")) >= 6);
+  await me.shot("autosave-continue", false);
+  await me.eval("document.querySelector('#new-menu [data-continue] a').click()");
+  record("phone: tapping it opens that draft", (await me.waitFor("location.pathname === '/bill-generator' && location.search.includes('bill=')")) && (await me.waitFor(`document.getElementById('client')?.value === ${JSON.stringify(`Phone ${NAME}`)}`)));
+  await me.eval("history.back()");
+  record("phone: one Back returns to where the list was opened", await me.waitFor("location.pathname === '/bills'", 8000));
   await me.shot("autosave-end", false);
 } catch (error) {
   failed++;
