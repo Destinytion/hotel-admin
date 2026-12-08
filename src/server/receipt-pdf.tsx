@@ -1,5 +1,5 @@
 import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { gstinLine } from "@/lib/bill-document";
+import { REFUND_NOTE, gstinLine } from "@/lib/bill-document";
 import { fmtDateLong, inr, round2 } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import { pdfImage, registerPdfFonts, type CompanyPictures } from "./doc-assets";
@@ -77,7 +77,6 @@ function Receipt({ data, pictures }: { data: ReceiptData; pictures: CompanyPictu
   const accent = INK;
   const advance = data.kind === "advance";
   const heading = advance ? "Advance Receipt" : "Payment Receipt";
-  const showBalance = data.bill && !data.cancelledOn && !advance;
   const email = data.contact.email;
   const phone = data.contact.phone;
 
@@ -150,7 +149,7 @@ function Receipt({ data, pictures }: { data: ReceiptData; pictures: CompanyPictu
           <Text style={[s.strong, { flex: 1 }]}>{amountInWords(data.amount)}</Text>
         </View>
 
-        {/* What the money is for */}
+        {/* What the money is for. A receipt says what was received, nothing more: no totals, no balance, no plan. */}
         <View style={{ marginTop: 12 }}>
           {advance ? (
             <Info label="Received as" value={advanceUse(data)} />
@@ -158,14 +157,10 @@ function Receipt({ data, pictures }: { data: ReceiptData; pictures: CompanyPictu
             <Info label="Against" value={`${data.bill.title} ${data.bill.number} dated ${fmtDateLong(data.bill.date)}`} />
           ) : null}
           {data.notes ? <Info label={advance || data.onBooking ? "For" : "Note"} value={data.notes} /> : null}
-          {showBalance && data.bill ? (
-            <>
-              <Info label={data.onBooking ? "Booking total" : "Bill total"} value={inr(data.bill.total)} />
-              <Info label="Received so far, including this" value={inr(data.bill.receivedToDate)} />
-              <Info label="Balance due" value={inr(Math.max(data.bill.total - data.bill.receivedToDate, 0))} strong />
-            </>
-          ) : null}
         </View>
+
+        {/* The one fixed note on every receipt. */}
+        <Text style={[s.muted, { marginTop: 12 }]}>Note: {REFUND_NOTE}</Text>
 
         {data.cancelledOn ? (
           <Text style={{ marginTop: 12, color: RED }}>

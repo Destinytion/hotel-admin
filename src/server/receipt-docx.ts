@@ -1,5 +1,5 @@
 import { Document, Packer, Paragraph, type Table } from "docx";
-import { gstinLine } from "@/lib/bill-document";
+import { REFUND_NOTE, gstinLine } from "@/lib/bill-document";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import type { CompanyPictures } from "./doc-assets";
@@ -82,13 +82,7 @@ export function renderReceiptDocx(data: ReceiptData, pictures: CompanyPictures) 
   if (advance) info.push(["Received as", advanceUse(data)]);
   else if (data.bill) info.push(["Against", `${data.bill.title} ${data.bill.number} dated ${fmtDateLong(data.bill.date)}`]);
   if (data.notes) info.push([advance || data.onBooking ? "For" : "Note", data.notes]);
-  if (data.bill && !advance && !data.cancelledOn) {
-    info.push(
-      [data.onBooking ? "Booking total" : "Bill total", inr(data.bill.total)],
-      ["Received so far, including this", inr(data.bill.receivedToDate)],
-      ["Balance due", inr(Math.max(data.bill.total - data.bill.receivedToDate, 0)), true],
-    );
-  }
+  // A receipt says what was received, nothing more: no totals, no balance, no plan.
   if (info.length) {
     const iw = [3800, CONTENT - 3800];
     blocks.push(
@@ -101,6 +95,8 @@ export function renderReceiptDocx(data: ReceiptData, pictures: CompanyPictures) 
       ),
     );
   }
+  // The one fixed note on every receipt.
+  blocks.push(para(`Note: ${REFUND_NOTE}`, { color: MUTED, before: 200 }));
   if (data.cancelledOn) {
     blocks.push(para(`This receipt was cancelled on ${fmtDateLong(data.cancelledOn)} and is no longer valid.`, { color: "AD2A21", before: 200 }));
   }

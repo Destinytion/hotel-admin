@@ -296,6 +296,7 @@ try {
   const p1 = await pdfText(clicked ?? Buffer.alloc(0));
   // Laid out as the user's Payment Receipt format.
   const mustHave = [
+    "No refund for self-cancellation.",
     "PAYMENT RECEIPT",
     `RECEIPT NO. ${receiptNo("AC", 1)}`,
     CO.A.name,
@@ -309,19 +310,17 @@ try {
     "Bank transfer",
     "UTR 778899",
     `Tax Invoice ${BILLS.b1.number}`,
-    "₹21,000",
-    "Balance due ₹11,000",
     `For ${CO.A.name}`,
     "TOTAL AMOUNT",
     "This is an electronically generated document; no signature is required.",
   ];
   const missing = mustHave.filter((s) => !p1.text.includes(s));
-  record("the receipt shows company, client, amount in figures and words, method, reference, bill and balance", missing.length === 0, missing.length ? `missing: ${missing.join(" | ")}` : `${p1.pages} page`);
+  record("the receipt shows company, client, amount in figures and words, method, reference and bill", missing.length === 0, missing.length ? `missing: ${missing.join(" | ")}` : `${p1.pages} page`);
   record("the receipt fits on one page", p1.pages === 1);
 
   await recordOnBill(me, "b1", 11000, "UTR 112233");
   const r2rec = await me.receipt((await paymentByReceipt(receiptNo("AC", 2))).id);
-  record("the second payment's receipt shows the bill now fully paid", r2rec.text.includes("Received so far, including this ₹21,000") && r2rec.text.includes("Balance due ₹0"), r2rec.text.match(/Received so far[^B]*Balance due ₹[\d,]+/)?.[0]);
+  record("a receipt is only a receipt: no bill total, no received so far, no balance", !r2rec.text.includes("Received so far") && !r2rec.text.includes("Balance due") && !p1.text.includes("Balance due"));
 
   await db.query("update clients set address = 'NEW ADDRESS 99' where id = $1", [CL.C1.id]);
   const again = await me.receipt(r1.id);

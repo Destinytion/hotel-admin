@@ -181,7 +181,7 @@ try {
   record("2nd instalment recorded (₹20,000)", paidQ === 27000, inr(paidQ));
   const p2 = await one("select id from payments where for_bill_id = $1 order by created_at desc limit 1", [qId]);
   const r2 = await pdfText((await me.fetchFile(`/api/receipts/${p2.id}`)).bytes);
-  record("receipt 2 shows what is received so far and the balance, without the plan", !/payment plan/i.test(r2) && r2.replace(/\s+/g, "").includes(inr(27000)) && r2.replace(/\s+/g, "").includes(inr(q.total - 27000)));
+  record("receipt 2 is only a receipt: no plan, no totals, no balance", !/payment plan/i.test(r2) && !/balance due/i.test(r2) && !/received so far/i.test(r2) && r2.replace(/\s+/g, "").includes(inr(20000)));
 
   // ======================================================================
   section("5. Convert to Non-GST invoice");

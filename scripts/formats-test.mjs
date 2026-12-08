@@ -193,6 +193,7 @@ try {
   );
   const screen = await me.eval("document.querySelector('[aria-label=\"Bill preview\"]').innerText.replace(/\\s+/g, ' ')");
   const gstWanted = [
+    "Important Notes", "All Disputes are subject to Indore jurisdiction only",
     "INVOICE", gst.bill.number, "Place of Supply", "Indore, Madhya Pradesh", "Booking Ref", "Team Alpha",
     "Billed By", "GSTIN: 23AERPU4151P1ZR", "Billed To", "Sage University", "GSTIN: 23ABCDE1234F1Z8",
     "Booking Details", "Radisson Blu", longDate(CHECK_IN), longDate(addDays(CHECK_IN, 2)), "Triple sharing",
@@ -252,8 +253,9 @@ try {
     "PROFORMA INVOICE", "Invoice By", "Invoice To", "Includes", "Breakfast and dinner",
     "Amount per Day", "Total Days of Stay", "GST @ 5%", "₹2,600", "Discount (10%)", "- ₹5,200", "Total Amount", "₹49,400",
     "Rupees Forty Nine Thousand Four Hundred Only",
-    // The proforma's note from the user's own format, kept as a note.
-    "Please proceed with the payment to the account detailed below:", "Kindly Complete Full Amount before Specific Date.", "Current Account Details", "Bank Name- Central Bank of India", "Account number = 5320185694", "Ifsc code- CBIN0281384",
+    // The fixed notes; the blanks left empty here are left out.
+    "Important Notes", "Full Payment Should be paid at the time of checkin.", "No refund for self-cancellation.",
+    "All Disputes are subject to Indore jurisdiction only", "Looking forward to hosting your team at", "Current Account Details", "Bank Name- Central Bank of India", "Account number = 5320185694", "Ifsc code- CBIN0281384",
   ];
   miss = missingFrom(f.pdfText.text.toUpperCase(), proWanted.map((w) => w.toUpperCase()));
   record("the proforma PDF has every part of its format", miss.length === 0, miss.join(" | "));
@@ -280,7 +282,7 @@ try {
   const rWanted = [
     "PAYMENT RECEIPT", "Receipt No.", payment.receipt_number, "destinytionhospitalityandevent@gmail.com", "Bill To", "Team Alpha", "Sage University",
     "Mode of Payment & Paid To", "Transaction ID", "Payment Amount", "UPI", "Paid to Destinytion Hospitality & Events", "UTR 5566778899",
-    "TOTAL AMOUNT", "₹20,000", "Rupees Twenty Thousand Only", `Invoice ${gst.bill.number}`, "Balance due ₹41,360",
+    "TOTAL AMOUNT", "₹20,000", "Rupees Twenty Thousand Only", `Invoice ${gst.bill.number}`, "No refund for self-cancellation.",
     "This is an electronically generated document; no signature is required.",
   ];
   miss = missingFrom(rtext.toUpperCase(), rWanted.map((w) => w.toUpperCase()));

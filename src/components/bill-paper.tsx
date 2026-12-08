@@ -5,6 +5,7 @@ import { billPalette } from "@/lib/bill-palette";
 import styles from "./bill-paper.module.css";
 import {
   detailRows,
+  fixedNotes,
   gstTable,
   gstinLine,
   showsClientGstin,
@@ -44,6 +45,7 @@ export function BillPaper({ data }: { data: PaperData }) {
   const accent = billPalette.deep;
   const cols = itemColumns(layout);
   const words = layoutWords(layout, isBookingConfirmation(data));
+  const fixed = fixedNotes(data);
   const rows = detailRows(data);
   const wideBooking = rows.some(([, value]) => value.length > 110);
   const quote = layout === "quotation";
@@ -307,6 +309,28 @@ export function BillPaper({ data }: { data: PaperData }) {
         </section>
       ) : null}
 
+      {/* The fixed notes for this kind of document; only their blanks follow the bill. */}
+      {fixed ? (
+        <section data-fixed-notes className="mt-4 break-inside-avoid">
+          <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
+            {fixed.heading}
+          </h3>
+          {fixed.points.length ? (
+            <ul className="list-disc space-y-0.5 pl-4">
+              {fixed.points.map((point) => (
+                <li key={point}>{point}</li>
+              ))}
+            </ul>
+          ) : null}
+          {fixed.lines.map((line) => (
+            <p key={line} className={fixed.points.length ? "mt-1.5" : undefined}>
+              {line}
+            </p>
+          ))}
+          {fixed.closing ? <p className="mt-2">{fixed.closing}</p> : null}
+        </section>
+      ) : null}
+
       {/* How to pay and notes on the left (a quotation's sign-off instead), the stamp on the right. */}
       <div className="mt-4 flex break-inside-avoid items-end gap-4 border-t border-paper-line pt-3">
       <div className="min-w-0 flex-1">
@@ -325,11 +349,11 @@ export function BillPaper({ data }: { data: PaperData }) {
             not-paid label: payments are recorded on the bill, not the
             proforma, so such a label would never change.
           */}
-          <p className="whitespace-pre-wrap font-medium">{data.notes}</p>
+          {data.notes ? <p className="mb-2 whitespace-pre-wrap font-medium">{data.notes}</p> : null}
           {company.bankDetails ? (
-            <p className="mt-2 whitespace-pre-line text-paper-ink">{company.bankDetails}</p>
+            <p className="whitespace-pre-line text-paper-ink">{company.bankDetails}</p>
           ) : (
-            <p className="mt-2 text-paper-muted">Add the bank details to this company in Settings.</p>
+            <p className="text-paper-muted">Add the bank details to this company in Settings.</p>
           )}
         </section>
       ) : company.bankDetails ? (

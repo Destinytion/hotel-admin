@@ -21,7 +21,6 @@ import { ConflictNotice, useEvery } from "@/components/live";
 import {
   GSTIN_HELP,
   PHONE_HELP,
-  PROFORMA_NOTE,
   QUOTATION_NOTE,
   billTotals,
   cleanMembers,
@@ -284,14 +283,14 @@ function GeneratorForm({
 
   /*
     Switching format brings in what the user's own format starts with: the
-    proforma's payment note, or the quotation's letter, schedule and sign-off.
+    quotation's letter, schedule and sign-off.
     Leaving it takes back only what was never edited.
   */
   function changeFormat(id: string) {
     touch();
     setFormatId(id);
     const next = company.formats.find((f) => f.id === id)?.layout;
-    const starter: Partial<Record<Layout, string>> = { proforma: PROFORMA_NOTE, quotation: QUOTATION_NOTE };
+    const starter: Partial<Record<Layout, string>> = { quotation: QUOTATION_NOTE };
     const untouched = !notes.trim() || Object.values(starter).includes(notes);
     if (untouched) setNotes(next ? (starter[next] ?? "") : "");
     if (next === "quotation") {
@@ -901,6 +900,20 @@ function GeneratorForm({
                 {has("members") ? (
                   <Field label="Members" htmlFor="d-members">
                     <Input id="d-members" inputMode="numeric" value={details.members} onChange={(e) => setDetail({ members: e.target.value })} />
+                  </Field>
+                ) : null}
+                {/*
+                  The blanks of the fixed notes that have no field of their own. The hotel
+                  comes from Hotel Name; a quotation's 2nd instalment from its schedule.
+                */}
+                {layout === "proforma" || quote ? (
+                  <Field label="Occupancy" htmlFor="d-occupancy" hint={quote ? "Prints in the confirmation notes" : "Prints in the notes"}>
+                    <Input id="d-occupancy" value={details.rateOccupancy} placeholder="Double" onChange={(e) => setDetail({ rateOccupancy: e.target.value })} />
+                  </Field>
+                ) : null}
+                {layout === "proforma" ? (
+                  <Field label="2nd Installment by" htmlFor="d-payby" className="min-w-0" hint="Prints in the notes">
+                    <DateInput id="d-payby" clearLabel="Clear 2nd installment date" className="min-w-0" value={details.payBy} onValueChange={(value) => setDetail({ payBy: value })} />
                   </Field>
                 ) : null}
               </div>

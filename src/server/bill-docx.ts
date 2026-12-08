@@ -1,6 +1,7 @@
 import { AlignmentType, Document, Footer, Header, Packer, PageNumber, Paragraph, TextRun, type Table } from "docx";
 import {
   detailRows,
+  fixedNotes,
   gstTable,
   gstinLine,
   showsClientGstin,
@@ -232,6 +233,18 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     );
   }
 
+  // The fixed notes for this kind of document; only their blanks follow the bill.
+  const fixed = fixedNotes(doc);
+  if (fixed) {
+    blocks.push(
+      para(fixed.heading, { bold: true, size: 10, color: accent, after: 80 }),
+      ...fixed.points.map((point) => para(`•  ${point}`, { after: 30 })),
+      ...fixed.lines.map((line) => para(line, { before: fixed.points.length ? 60 : 0 })),
+      ...(fixed.closing ? [para(fixed.closing, { before: 120 })] : []),
+      gap(160),
+    );
+  }
+
   // How to pay on the left (a quotation's sign-off instead), the stamp on the right.
   const left: Paragraph[] = [];
   if (quote) {
@@ -240,7 +253,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     // The notes, as typed, then the account to pay into. No paid label: payments are recorded on the bill.
     left.push(
       ...(doc.notes ? [para(doc.notes, { bold: true })] : []),
-      ...(company.bankDetails ? [para(company.bankDetails, { before: 100 })] : []),
+      ...(company.bankDetails ? [para(company.bankDetails, { before: doc.notes ? 100 : 0 })] : []),
     );
   } else if (company.bankDetails) {
     left.push(para(company.bankDetails));

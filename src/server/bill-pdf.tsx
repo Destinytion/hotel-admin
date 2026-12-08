@@ -1,6 +1,7 @@
 import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import {
   detailRows,
+  fixedNotes,
   gstTable,
   gstinLine,
   showsClientGstin,
@@ -54,6 +55,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
   const section = quote ? { marginTop: 8 } : s.section;
   const cell = quote ? { paddingVertical: 3.5, paddingHorizontal: 5 } : s.cell;
   const words = layoutWords(layout, isBookingConfirmation(doc));
+  const fixed = fixedNotes(doc);
   const schedule = quote ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
   const meta: [string, string][] = rateCol
@@ -104,7 +106,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
               ) : null}
             </View>
           </View>
-          <Text style={{ width: "34%", textAlign: "right", fontSize: 16, fontWeight: 600, color: deep, textTransform: "uppercase", paddingTop: 2 }}>{doc.title}</Text>
+          <Text style={{ width: "34%", textAlign: "right", fontSize: 16, lineHeight: 1.15, fontWeight: 600, color: deep, textTransform: "uppercase", paddingTop: 2 }}>{doc.title}</Text>
         </View>
         <View style={{ height: 1, backgroundColor: LINE }} />
 
@@ -277,6 +279,25 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
           </View>
         ) : null}
 
+        {/* The fixed notes for this kind of document; only their blanks follow the bill. */}
+        {fixed ? (
+          <View style={section} wrap={false}>
+            <Text style={[s.heading, { color: accent }]}>{fixed.heading}</Text>
+            {fixed.points.map((point) => (
+              <View key={point} style={[s.row, { marginBottom: 1.5 }]}>
+                <Text style={{ width: 9 }}>•</Text>
+                <Text style={{ flex: 1 }}>{point}</Text>
+              </View>
+            ))}
+            {fixed.lines.map((line) => (
+              <Text key={line} style={{ marginTop: fixed.points.length ? 3 : 0 }}>
+                {line}
+              </Text>
+            ))}
+            {fixed.closing ? <Text style={{ marginTop: 5 }}>{fixed.closing}</Text> : null}
+          </View>
+        ) : null}
+
         {/* How to pay and notes on the left (a quotation's sign-off instead), the stamp on the right, also kept together. */}
         <View wrap={false}>
         {/* A quotation's schedule takes room, so its sign-off sits closer and its stamp is a little smaller, to stay on one page. */}
@@ -293,8 +314,8 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
             ) : proforma ? (
               <View style={{ backgroundColor: SOFT, borderWidth: 1, borderColor: LINE, borderRadius: 4, padding: 9 }}>
                 {/* The notes, as typed, then the account to pay into. No paid label: payments are recorded on the bill. */}
-                <Text style={s.strong}>{doc.notes}</Text>
-                {company.bankDetails ? <Text style={{ marginTop: 5 }}>{company.bankDetails}</Text> : null}
+                {doc.notes ? <Text style={[s.strong, { marginBottom: 5 }]}>{doc.notes}</Text> : null}
+                {company.bankDetails ? <Text>{company.bankDetails}</Text> : null}
               </View>
             ) : company.bankDetails ? (
               <View style={{ backgroundColor: SOFT, borderRadius: 4, padding: 9 }}>

@@ -10,10 +10,10 @@ import { logActivity } from "@/server/activity";
 import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
 import { assertBookingFits, documentReceived } from "@/server/bookings";
 import { checkPaidOn } from "@/server/paid-on";
-import { PROFORMA_NOTE, QUOTATION_NOTE, asLayout, defaultSchedule, readSchedule, type Layout } from "@/lib/bill-document";
+import { QUOTATION_NOTE, asLayout, defaultSchedule, readSchedule, type Layout } from "@/lib/bill-document";
 
 /** The note a format starts with, from the user's own formats. */
-const starterNote = (layout: Layout) => (layout === "proforma" ? PROFORMA_NOTE : layout === "quotation" ? QUOTATION_NOTE : "");
+const starterNote = (layout: Layout) => (layout === "quotation" ? QUOTATION_NOTE : "");
 
 /*
   Records money received, with its own receipt number. On an invoice it is a

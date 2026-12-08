@@ -16,10 +16,6 @@ export const LAYOUTS: { key: Layout; label: string }[] = [
   { key: "quotation", label: "Quotation" },
 ];
 
-/** The note on the user's own Proforma Invoice, put in the notes of a new proforma to edit as needed. */
-export const PROFORMA_NOTE =
-  "Please proceed with the payment to the account detailed below:\nKindly Complete Full Amount before Specific Date.";
-
 /** The letter on the user's own Quotation, put in the notes of a new quotation to edit as needed. */
 export const QUOTATION_NOTE =
   "Greetings!!!\n\nDear Team,\nThis is with reference to your enquiry. Below is the Quotation for your accommodation arrangements.";
@@ -212,8 +208,10 @@ export type BookingDetails = {
   /** Food facility or meal plan. */
   mealPlan: string;
   transport: string;
-  /** Proforma: pay the full amount before this date. */
+  /** Proforma: the 2nd instalment is due by this date, for its fixed notes. A quotation takes it from its schedule. */
   payBy: string;
+  /** Proforma and quotation: the occupancy the rates are for ("Double"), for the fixed notes. */
+  rateOccupancy: string;
   /** Quotation: the event the enquiry is for. */
   eventName: string;
   /** Quotation: who signs it, and their mobile. */
@@ -234,6 +232,7 @@ export const emptyDetails = (): BookingDetails => ({
   mealPlan: "",
   transport: "",
   payBy: "",
+  rateOccupancy: "",
   eventName: "",
   signName: "",
   signPhone: "",
@@ -461,6 +460,53 @@ export function layoutWords(layout: Layout, bookingConfirmed = false) {
 /** Whether this quotation has become a booking confirmation: issued, and money received on it. */
 export const isBookingConfirmation = (doc: Pick<BillDoc, "layout" | "paid" | "cancelled">) =>
   doc.layout === "quotation" && !doc.cancelled && (doc.paid ?? 0) > 0.004;
+
+/*
+  The fixed notes printed on each document, in the user's own words. They are
+  not typed on the bill. Only three blanks change, each from a field: when the
+  2nd instalment is due, the occupancy the rates are for, and the hotel. A
+  point whose blank is empty is left out.
+*/
+export const DISPUTES_NOTE = "All Disputes are subject to Indore jurisdiction only";
+/** Also the one note on every payment receipt. */
+export const REFUND_NOTE = "Refund only in case of event cancellation. No refund for self-cancellation.";
+
+export type FixedNotes = { heading: string; points: string[]; lines: string[]; closing: string };
+
+type NotedDoc = Pick<BillDoc, "layout" | "details" | "schedule" | "paid" | "cancelled">;
+
+/** When the 2nd instalment is due: from the payment schedule on a quotation, from its own date on a proforma. */
+function secondDue(doc: NotedDoc) {
+  if (doc.layout !== "quotation") return isoDate(doc.details.payBy) ? `by ${fmtDateLong(doc.details.payBy)}` : "";
+  const second = scheduleShown(doc.schedule)[1];
+  const when = second ? whenDue(second).trim() : "";
+  // "At the time of check-in" reads on in the sentence as "at the time of check-in".
+  return /^[A-Z][a-z]/.test(when) ? when.charAt(0).toLowerCase() + when.slice(1) : when;
+}
+
+/** The fixed notes for this document, or null when it has none (a Non-GST bill, a quotation not yet paid on). */
+export function fixedNotes(doc: NotedDoc): FixedNotes | null {
+  const heading = "Important Notes";
+  if (doc.layout === "gst") return { heading, points: [], lines: [DISPUTES_NOTE], closing: "" };
+  const proforma = doc.layout === "proforma";
+  // A quotation carries them once it is paid on: it is then the booking confirmation.
+  if (!proforma && !isBookingConfirmation(doc)) return null;
+  const due = secondDue(doc);
+  // "Double Occupancy" typed in full is not printed as "Double Occupancy Occupancy".
+  const occupancy = doc.details.rateOccupancy.trim().replace(/\s*occupancy$/i, "");
+  const hotel = doc.details.hotelName.trim();
+  return {
+    heading,
+    points: [
+      due ? `2nd Installment should be paid ${due} or else booking will be placed on hold.` : "",
+      "Full Payment Should be paid at the time of checkin.",
+      occupancy ? `The rates are as per room ${occupancy} Occupancy.` : "",
+      REFUND_NOTE,
+    ].filter(Boolean),
+    lines: proforma ? [DISPUTES_NOTE] : [],
+    closing: `Looking forward to hosting your team${hotel ? ` at ${hotel}` : ""}. For any queries, feel free to contact us.`,
+  };
+}
 
 /** The quotation's sign-off: "Warm Regards," then the booking manager, their mobile and the company. */
 export function signOffLines(doc: BillDoc) {
