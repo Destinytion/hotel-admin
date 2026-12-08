@@ -236,15 +236,18 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // The fixed notes for this kind of document; only their blanks follow the bill.
   const fixed = fixedNotes(doc);
-  if (fixed && !fixedNotesInline(fixed)) {
-    blocks.push(
-      para(fixed.heading, { bold: true, size: 10, color: accent, after: 80 }),
-      ...fixed.points.map((point) => para(`•  ${point}`, { after: 30 })),
-      ...fixed.lines.map((line) => para(line, { before: fixed.points.length ? 60 : 0 })),
-      ...(fixed.closing ? [para(fixed.closing, { before: 120 })] : []),
-      gap(160),
-    );
-  }
+  const notesBlock =
+    fixed && !fixedNotesInline(fixed)
+      ? [
+          para(fixed.heading, { bold: true, size: 10, color: accent, after: 80 }),
+          ...fixed.points.map((point) => para(`•  ${point}`, { after: 30 })),
+          ...fixed.lines.map((line) => para(line, { before: fixed.points.length ? 60 : 0 })),
+          ...(fixed.closing ? [para(fixed.closing, { before: 120 })] : []),
+          gap(160),
+        ]
+      : [];
+  // In the order of the PDF: a confirmation's notes come before its sign-off, a proforma's after its bank details.
+  if (!proforma) blocks.push(...notesBlock);
 
   // How to pay on the left (a quotation's sign-off instead), the stamp on the right.
   const left: Paragraph[] = [];
@@ -274,6 +277,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     ),
     gap(120),
   );
+  if (proforma) blocks.push(...notesBlock);
   if (fixed && fixedNotesInline(fixed)) blocks.push(para([run(`${fixed.heading}: `, { bold: true }), run(fixed.lines.join(" "))], { after: 120 }));
   if (!rateCol && doc.notes) blocks.push(para(doc.notes, { color: muted, after: 120 }));
   if (company.terms) blocks.push(para(company.terms, { color: muted, after: 120 }));

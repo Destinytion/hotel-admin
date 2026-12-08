@@ -57,6 +57,30 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
   const cell = quote ? { paddingVertical: 3.5, paddingHorizontal: 5 } : s.cell;
   const words = layoutWords(layout, isBookingConfirmation(doc));
   const fixed = fixedNotes(doc);
+  /*
+    The fixed notes sit in the last block, beside the stamp, in slightly
+    smaller text. As a section of their own above it they pushed the stamp
+    onto a second page by itself. The block is never split: when it does not
+    fit, the notes, the bank details or sign-off and the stamp move on together.
+  */
+  const notesBlock =
+    fixed && !fixedNotesInline(fixed) ? (
+      <View style={{ fontSize: 8, lineHeight: 1.3 }}>
+        <Text style={[s.strong, { color: accent, fontSize: 9, marginBottom: 2 }]}>{fixed.heading}</Text>
+        {fixed.points.map((point) => (
+          <View key={point} style={s.row}>
+            <Text style={{ width: 8 }}>•</Text>
+            <Text style={{ flex: 1 }}>{point}</Text>
+          </View>
+        ))}
+        {fixed.lines.map((line) => (
+          <Text key={line} style={{ marginTop: fixed.points.length ? 2 : 0 }}>
+            {line}
+          </Text>
+        ))}
+        {fixed.closing ? <Text style={{ marginTop: 4 }}>{fixed.closing}</Text> : null}
+      </View>
+    ) : null;
   const schedule = quote ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
   const meta: [string, string][] = rateCol
@@ -280,43 +304,31 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
           </View>
         ) : null}
 
-        {/* The fixed notes for this kind of document; only their blanks follow the bill. */}
-        {fixed && !fixedNotesInline(fixed) ? (
-          <View style={section} wrap={false}>
-            <Text style={[s.heading, { color: accent }]}>{fixed.heading}</Text>
-            {fixed.points.map((point) => (
-              <View key={point} style={[s.row, { marginBottom: 1.5 }]}>
-                <Text style={{ width: 9 }}>•</Text>
-                <Text style={{ flex: 1 }}>{point}</Text>
-              </View>
-            ))}
-            {fixed.lines.map((line) => (
-              <Text key={line} style={{ marginTop: fixed.points.length ? 3 : 0 }}>
-                {line}
-              </Text>
-            ))}
-            {fixed.closing ? <Text style={{ marginTop: 5 }}>{fixed.closing}</Text> : null}
-          </View>
-        ) : null}
-
         {/* How to pay and notes on the left (a quotation's sign-off instead), the stamp on the right, also kept together. */}
         <View wrap={false}>
         {/* A quotation's schedule takes room, so its sign-off sits closer and its stamp is a little smaller, to stay on one page. */}
-        <View style={[s.row, { marginTop: quote ? 8 : 12, alignItems: "flex-end", borderTopWidth: 1, borderTopColor: LINE, paddingTop: 8 }]}>
+        <View style={[s.row, { marginTop: quote || notesBlock ? 8 : 12, alignItems: "flex-end", borderTopWidth: 1, borderTopColor: LINE, paddingTop: notesBlock ? 6 : 8 }]}>
           <View style={{ flex: 1, paddingRight: 16 }}>
             {quote ? (
               <View>
-                {signOffLines(doc).map((line, i) => (
-                  <Text key={i} style={i === 0 ? {} : s.strong}>
-                    {line}
-                  </Text>
-                ))}
+                {/* A booking confirmation: its notes, then the sign-off. */}
+                {notesBlock}
+                <View style={{ marginTop: notesBlock ? 8 : 0 }}>
+                  {signOffLines(doc).map((line, i) => (
+                    <Text key={i} style={i === 0 ? {} : s.strong}>
+                      {line}
+                    </Text>
+                  ))}
+                </View>
               </View>
             ) : proforma ? (
-              <View style={{ backgroundColor: SOFT, borderWidth: 1, borderColor: LINE, borderRadius: 4, padding: 9 }}>
-                {/* The notes, as typed, then the account to pay into. No paid label: payments are recorded on the bill. */}
-                {doc.notes ? <Text style={[s.strong, { marginBottom: 5 }]}>{doc.notes}</Text> : null}
-                {company.bankDetails ? <Text>{company.bankDetails}</Text> : null}
+              <View>
+                <View style={{ backgroundColor: SOFT, borderWidth: 1, borderColor: LINE, borderRadius: 4, paddingVertical: 6, paddingHorizontal: 8 }}>
+                  {/* The notes, as typed, then the account to pay into. No paid label: payments are recorded on the bill. */}
+                  {doc.notes ? <Text style={[s.strong, { marginBottom: 5 }]}>{doc.notes}</Text> : null}
+                  {company.bankDetails ? <Text>{company.bankDetails}</Text> : null}
+                </View>
+                {notesBlock ? <View style={{ marginTop: 6 }}>{notesBlock}</View> : null}
               </View>
             ) : company.bankDetails ? (
               <View style={{ backgroundColor: SOFT, borderRadius: 4, padding: 9 }}>

@@ -47,6 +47,28 @@ export function BillPaper({ data }: { data: PaperData }) {
   const cols = itemColumns(layout);
   const words = layoutWords(layout, isBookingConfirmation(data));
   const fixed = fixedNotes(data);
+  // The fixed notes sit in the last block, beside the stamp, in slightly smaller text, as in the PDF.
+  const notesBlock =
+    fixed && !fixedNotesInline(fixed) ? (
+      <section data-fixed-notes className="text-[10px]">
+        <h3 className="mb-1 text-[11px] font-semibold" style={{ color: accent }}>
+          {fixed.heading}
+        </h3>
+        {fixed.points.length ? (
+          <ul className="list-disc pl-4">
+            {fixed.points.map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
+        ) : null}
+        {fixed.lines.map((line) => (
+          <p key={line} className={fixed.points.length ? "mt-1" : undefined}>
+            {line}
+          </p>
+        ))}
+        {fixed.closing ? <p className="mt-1.5">{fixed.closing}</p> : null}
+      </section>
+    ) : null;
   const rows = detailRows(data);
   const wideBooking = rows.some(([, value]) => value.length > 110);
   const quote = layout === "quotation";
@@ -310,40 +332,22 @@ export function BillPaper({ data }: { data: PaperData }) {
         </section>
       ) : null}
 
-      {/* The fixed notes for this kind of document; only their blanks follow the bill. */}
-      {fixed && !fixedNotesInline(fixed) ? (
-        <section data-fixed-notes className="mt-4 break-inside-avoid">
-          <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
-            {fixed.heading}
-          </h3>
-          {fixed.points.length ? (
-            <ul className="list-disc space-y-0.5 pl-4">
-              {fixed.points.map((point) => (
-                <li key={point}>{point}</li>
-              ))}
-            </ul>
-          ) : null}
-          {fixed.lines.map((line) => (
-            <p key={line} className={fixed.points.length ? "mt-1.5" : undefined}>
-              {line}
-            </p>
-          ))}
-          {fixed.closing ? <p className="mt-2">{fixed.closing}</p> : null}
-        </section>
-      ) : null}
-
       {/* How to pay and notes on the left (a quotation's sign-off instead), the stamp on the right. */}
       <div className="mt-4 flex break-inside-avoid items-end gap-4 border-t border-paper-line pt-3">
       <div className="min-w-0 flex-1">
       {quote ? (
-        <section data-sign-off>
+        <>
+        {notesBlock}
+        <section data-sign-off className={notesBlock ? "mt-3" : undefined}>
           {signOffLines(data).map((line, i) => (
             <p key={i} className={i === 0 ? "" : "font-medium"}>
               {line}
             </p>
           ))}
         </section>
+        </>
       ) : layout === "proforma" ? (
+        <>
         <section className="rounded-md border border-paper-line bg-(--bill-panel) p-3">
           {/*
             The notes, as typed, then the account to pay into. No paid or
@@ -357,6 +361,8 @@ export function BillPaper({ data }: { data: PaperData }) {
             <p className="text-paper-muted">Add the bank details to this company in Settings.</p>
           )}
         </section>
+        {notesBlock ? <div className="mt-3">{notesBlock}</div> : null}
+        </>
       ) : company.bankDetails ? (
         <section className="rounded-md border border-paper-line bg-(--bill-panel) p-3">
           <p className="whitespace-pre-line">{company.bankDetails}</p>
