@@ -225,7 +225,7 @@ export function ImportClient({ initialKind, rooms = false }: { initialKind: Impo
           {kind === "clients"
             ? "One client per row. Clients already here, by name, phone or email, are skipped."
             : "One block of rooms per row: a hotel, a room type, the nights and how many rooms. New hotels and room types are added. Rows already in inventory are skipped."}{" "}
-          <button type="button" onClick={template} className="inline-flex items-center gap-1 text-accent hover:underline">
+          <button type="button" onClick={template} className="inline-flex items-center gap-1 text-accent hover:underline pointer-coarse:min-h-10">
             <DownloadSimple size={14} />
             Download a template
           </button>

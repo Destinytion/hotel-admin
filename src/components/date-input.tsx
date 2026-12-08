@@ -15,14 +15,22 @@ export function DateInput({ value, onValueChange, clearLabel, className, ...prop
 
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <Input
-        {...props}
-        ref={input}
-        type="date"
-        className={cx("min-w-0 flex-1", className)}
-        value={value}
-        onChange={(event) => onValueChange(event.currentTarget.value)}
-      />
+      {/* An empty date shows as "dd-----yyyy" on Android and as nothing on an iPhone; on a phone it says what to do instead. */}
+      <div className="relative min-w-0 flex-1">
+        <Input
+          {...props}
+          ref={input}
+          type="date"
+          className={cx("min-w-0", !value && "max-md:text-transparent", className)}
+          value={value}
+          onChange={(event) => onValueChange(event.currentTarget.value)}
+        />
+        {value ? null : (
+          <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-[16px] text-fg-3 md:hidden">
+            Pick a date
+          </span>
+        )}
+      </div>
       {value && !props.disabled && !props.readOnly ? (
         <Button
           variant="ghost"

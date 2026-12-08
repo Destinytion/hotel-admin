@@ -160,7 +160,8 @@ try {
   record("it shows the 1st as received and the balance", text.includes("✓ Received") && text.includes(`Received so far ₹7,000 of ${inr(q.total)}`));
   record("it is numbered as a booking and its letter says confirmation", text.includes("BOOKING NO.") && text.includes("Below is the confirmation"));
   const r1 = await pdfText((await me.fetchFile(`/api/receipts/${(await one("select id from payments where for_bill_id = $1 order by created_at limit 1", [qId])).id}`)).bytes);
-  record("receipt 1 names the quotation, the instalment and the balance", r1.includes(q.number) && r1.includes("1st Installment") && r1.includes(inr(q.total - 7000)), p1.receipt_number);
+  // A receipt says what was received: no bill total and no balance on it.
+  record("receipt 1 names the quotation and the instalment, and no balance", r1.includes(q.number) && r1.includes("1st Installment") && !r1.includes(inr(q.total - 7000)), p1.receipt_number);
   record("a receipt is only a receipt: no payment plan on it", !/payment plan/i.test(r1) && !r1.includes("Installment 2") && !r1.includes("2nd Installment"));
   record("WhatsApp message says the booking is confirmed", (await me.eval("decodeURIComponent(document.querySelector('[data-whatsapp]')?.href ?? '')")).includes("Your booking is confirmed"));
 

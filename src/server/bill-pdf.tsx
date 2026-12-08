@@ -2,6 +2,7 @@ import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@
 import {
   detailRows,
   fixedNotes,
+  fixedNotesInline,
   gstTable,
   gstinLine,
   showsClientGstin,
@@ -280,7 +281,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         ) : null}
 
         {/* The fixed notes for this kind of document; only their blanks follow the bill. */}
-        {fixed ? (
+        {fixed && !fixedNotesInline(fixed) ? (
           <View style={section} wrap={false}>
             <Text style={[s.heading, { color: accent }]}>{fixed.heading}</Text>
             {fixed.points.map((point) => (
@@ -321,6 +322,12 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
               <View style={{ backgroundColor: SOFT, borderRadius: 4, padding: 9 }}>
                 <Text>{company.bankDetails}</Text>
               </View>
+            ) : null}
+            {fixed && fixedNotesInline(fixed) ? (
+              <Text style={{ marginTop: 5 }}>
+                <Text style={s.strong}>{fixed.heading}: </Text>
+                {fixed.lines.join(" ")}
+              </Text>
             ) : null}
             {!rateCol && doc.notes ? <Text style={[s.muted, { marginTop: 6 }]}>{doc.notes}</Text> : null}
             {company.terms ? <Text style={[s.muted, { marginTop: 4 }]}>{company.terms}</Text> : null}

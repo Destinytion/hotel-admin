@@ -196,13 +196,13 @@ async function BillContent({ params }: { params: Params }) {
       </div>
 
       <div className="grid lg:grid-cols-[320px_minmax(0,1fr)] print:block">
-        <div className="border-line p-4 md:p-6 lg:border-r print:hidden">
-          <p className="mb-3">
+        <div className="border-line p-4 max-md:bg-canvas md:p-6 lg:border-r print:hidden">
+          <p className="mb-3 max-md:hidden">
             <Link href="/bills" className="text-ui text-accent hover:underline">
               All bills
             </Link>
           </p>
-          <dl className="grid grid-cols-2 gap-y-2 text-body tabular-nums">
+          <dl className="grid grid-cols-2 gap-y-2 text-body tabular-nums max-md:rounded-[12px] max-md:border max-md:border-line max-md:bg-surface max-md:p-3.5 max-md:text-[15px]">
             <dt className="text-fg-2">Status</dt>
             <dd className="text-right">
               <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
@@ -241,7 +241,7 @@ async function BillContent({ params }: { params: Params }) {
             href={`/api/bills/${bill.id}?as=pdf&inline=1`}
             target="_blank"
             rel="noreferrer"
-            className="mt-4 flex h-11 items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-body font-medium text-fg md:hidden"
+            className="mt-3 flex h-12 items-center justify-center gap-1.5 rounded-[12px] border border-line bg-surface text-[16px] font-medium text-fg md:hidden"
           >
             View the bill
           </a>

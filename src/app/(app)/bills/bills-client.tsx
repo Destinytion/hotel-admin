@@ -231,13 +231,15 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                 className="pl-8"
               />
             </div>
+            {/* On a phone the status and the month are one row of chips that slides sideways. */}
+            <div data-filter-chips className="max-md:-mx-4 max-md:flex max-md:w-screen max-md:gap-2 max-md:overflow-x-auto max-md:px-4 max-md:[scrollbar-width:none] md:contents">
             {/* Month: shows that month's bills, and lets them all be downloaded at once. */}
-            <label className="flex items-center gap-2 text-ui text-fg-2">
+            <label className="relative flex items-center gap-2 text-ui text-fg-2 max-md:order-last max-md:shrink-0">
               <span className="sr-only">Month</span>
               <select
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
-                className="h-11 rounded-md border border-line bg-surface px-2.5 text-body text-fg md:h-9"
+                className="h-11 rounded-md border border-line bg-surface px-2.5 text-body text-fg max-md:h-10 max-md:rounded-full max-md:px-3.5 md:h-9"
               >
                 <option value="">All months</option>
                 {months.map((m) => (
@@ -247,7 +249,7 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                 ))}
               </select>
             </label>
-            <div role="group" aria-label="Status" className="inline-flex rounded-md border border-line p-0.5">
+            <div role="group" aria-label="Status" className="inline-flex rounded-md border border-line p-0.5 max-md:shrink-0 max-md:gap-2 max-md:border-0 max-md:p-0">
               {FILTERS.map((f) => (
                 <button
                   key={f}
@@ -255,13 +257,14 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                   aria-pressed={filter === f}
                   onClick={() => setFilter(f)}
                   className={cx(
-                    "h-10 rounded-md px-2.5 text-ui font-medium transition-colors duration-150 md:h-8",
-                    filter === f ? "bg-sunken text-fg" : "text-fg-3 hover:text-fg",
+                    "h-10 rounded-md px-2.5 text-ui font-medium whitespace-nowrap transition-colors duration-150 max-md:min-w-12 max-md:rounded-full max-md:border max-md:px-3.5 max-md:text-body md:h-8",
+                    filter === f ? "bg-sunken text-fg max-md:border-ink max-md:bg-ink max-md:text-on-ink" : "text-fg-3 hover:text-fg max-md:border-line max-md:bg-surface max-md:text-fg-2",
                   )}
                 >
                   {FILTER_LABEL[f]}
                 </button>
               ))}
+            </div>
             </div>
             {downloadHref && downloadable > 0 ? (
               <a
@@ -274,7 +277,7 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                 Download {downloadable} as ZIP
               </a>
             ) : (
-              <p className="text-ui text-fg-3 md:ml-auto">
+              <p className="text-ui text-fg-3 max-md:hidden md:ml-auto">
                 {month ? (filter === "draft" ? "Drafts are not downloaded: they have no number yet." : "") : "Pick a month to download all its bills as a ZIP."}
               </p>
             )}

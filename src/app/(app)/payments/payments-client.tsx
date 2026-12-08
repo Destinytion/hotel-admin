@@ -173,7 +173,7 @@ export function PaymentsClient({
                 <dd className="text-title font-semibold tracking-tight text-fg">{counted.length}</dd>
               </div>
             </dl>
-            <div className="flex flex-wrap items-center gap-3">
+            <div data-filter-chips className="flex flex-wrap items-center gap-3 max-md:w-full max-md:flex-nowrap max-md:gap-2 max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&>*]:shrink-0 max-md:[&>select]:h-10 max-md:[&>select]:w-auto max-md:[&>select]:rounded-full">
               <Select aria-label="Client" value={client} onChange={(e) => setClient(e.target.value)} className="sm:w-52">
                 <option value="">All clients</option>
                 {clientNames.map((c) => (
@@ -205,16 +205,16 @@ export function PaymentsClient({
             rowKey={(r) => r.id}
             filename={filename}
             empty="No payments match these filters."
+            // Phone: one line for each payment; a tap opens its receipt and what can be done with it.
+            cardLine={(r) => ({
+              title: r.client,
+              sub: [fmtDateLong(r.paidOn), r.mode, r.cancelled ? "Cancelled" : ""].filter(Boolean).join(" · "),
+              right: <span className={r.cancelled ? "font-medium text-fg-3 line-through" : undefined}>{inr(r.amount)}</span>,
+            })}
             card={(r) => (
               <>
-                <div className="flex items-baseline justify-between gap-3">
-                  <p className="min-w-0 truncate text-body font-medium text-fg">{r.client}</p>
-                  <p className={cx("shrink-0 text-body font-medium tabular-nums", r.cancelled ? "text-fg-3 line-through" : "text-fg")}>{inr(r.amount)}</p>
-                </div>
-                <p className="text-ui text-fg-3">
-                  {[fmtDateLong(r.paidOn), r.mode, r.reference].filter(Boolean).join(" · ")}
-                </p>
                 <p className="text-ui text-fg-2">
+                  {r.reference ? `${r.reference} · ` : ""}
                   {r.billNumber
                     ? `On ${r.billNumber}`
                     : r.advance
@@ -226,9 +226,7 @@ export function PaymentsClient({
                 </p>
                 <div className="mt-1 flex flex-wrap items-center gap-x-5 text-ui">
                   <ReceiptLink paymentId={r.id} receiptNumber={r.receiptNumber} />
-                  {r.cancelled ? (
-                    <StatusBadge tone="bad">Cancelled</StatusBadge>
-                  ) : (
+                  {r.cancelled ? null : (
                     <>
                       <ShareReceipt
                         paymentId={r.id}

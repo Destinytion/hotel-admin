@@ -125,7 +125,7 @@ export function BillPayments({
                       setError("");
                       setConfirming(p.id);
                     }}
-                    className="text-fg-3 hover:text-fg"
+                    className="inline-flex items-center text-fg-3 hover:text-fg pointer-coarse:min-h-10"
                   >
                     {p.useId ? "Take off this bill" : "Cancel payment"}
                   </button>

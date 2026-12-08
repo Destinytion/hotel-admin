@@ -484,6 +484,9 @@ function secondDue(doc: NotedDoc) {
   return /^[A-Z][a-z]/.test(when) ? when.charAt(0).toLowerCase() + when.slice(1) : when;
 }
 
+/** Fixed notes of one line and nothing else: short enough to print beside the stamp instead of in a section of their own. */
+export const fixedNotesInline = (fixed: FixedNotes) => !fixed.points.length && !fixed.closing;
+
 /** The fixed notes for this document, or null when it has none (a Non-GST bill, a quotation not yet paid on). */
 export function fixedNotes(doc: NotedDoc): FixedNotes | null {
   const heading = "Important Notes";

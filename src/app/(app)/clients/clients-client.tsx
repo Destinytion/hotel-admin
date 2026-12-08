@@ -241,7 +241,8 @@ export function ClientsClient({
                 className="pl-8"
               />
             </div>
-            <div role="group" aria-label="Client type" className="flex rounded-md border border-line p-0.5">
+            {/* On a phone: chips that slide sideways. */}
+            <div role="group" aria-label="Client type" className="flex rounded-md border border-line p-0.5 max-md:-mx-4 max-md:w-screen max-md:gap-2 max-md:overflow-x-auto max-md:border-0 max-md:px-4 max-md:py-0 max-md:[scrollbar-width:none]">
               {FILTERS.map((t) => (
                 <button
                   key={t}
@@ -249,8 +250,8 @@ export function ClientsClient({
                   aria-pressed={filter === t}
                   onClick={() => setFilter(t)}
                   className={cx(
-                    "h-10 rounded-md px-2.5 text-ui font-medium transition-colors duration-150 md:h-8",
-                    filter === t ? "bg-sunken text-fg" : "text-fg-3 hover:text-fg",
+                    "h-10 rounded-md px-2.5 text-ui font-medium whitespace-nowrap transition-colors duration-150 max-md:min-w-12 max-md:shrink-0 max-md:rounded-full max-md:border max-md:px-3.5 max-md:text-body md:h-8",
+                    filter === t ? "bg-sunken text-fg max-md:border-ink max-md:bg-ink max-md:text-on-ink" : "text-fg-3 hover:text-fg max-md:border-line max-md:bg-surface max-md:text-fg-2",
                   )}
                 >
                   {t === "all" ? "All" : TYPE_LABEL[t]}

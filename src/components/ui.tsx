@@ -5,7 +5,7 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 }
 
 const control =
-  "h-11 md:h-9 w-full rounded-md border border-line bg-surface px-2.5 text-body text-fg outline-none transition-colors duration-150 placeholder:text-fg-3 hover:border-line-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-60";
+  "h-11 md:h-9 w-full rounded-md border border-line bg-surface px-2.5 text-body max-md:text-[16px] text-fg outline-none transition-colors duration-150 placeholder:text-fg-3 hover:border-line-strong focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-60";
 
 export function Input({ className, onFocus, ...rest }: ComponentProps<"input">) {
   return (
@@ -40,17 +40,20 @@ export function Field({
   htmlFor,
   hint,
   className,
+  labelClassName,
   children,
 }: {
   label: string;
   htmlFor?: string;
   hint?: ReactNode;
   className?: string;
+  /** For a label that shows only on a phone, or only on a wide screen. */
+  labelClassName?: string;
   children: ReactNode;
 }) {
   return (
     <div className={cx("flex flex-col gap-1.5", className)}>
-      <label htmlFor={htmlFor} className="text-ui font-medium text-fg-2">
+      <label htmlFor={htmlFor} className={cx("text-ui font-medium text-fg-2", labelClassName)}>
         {label}
       </label>
       {children}
@@ -183,14 +186,18 @@ export function PageHeader({
   title,
   description,
   actions,
+  back,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
+  /** A back arrow on a phone, for a screen that hides the bottom bar. */
+  back?: ReactNode;
 }) {
   return (
     <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 md:px-6">
-      <div className="min-w-0">
+      {back ? <div className="-ml-2 self-center md:hidden">{back}</div> : null}
+      <div className={cx("min-w-0", back ? "max-md:flex-1" : undefined)}>
         <h1 className="text-title font-semibold tracking-tight text-fg">
           {title}
         </h1>

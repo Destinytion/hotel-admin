@@ -69,6 +69,10 @@ try {
   await me.signIn(EMAIL, PASSWORD);
   await me.sees("To collect");
   await look("home");
+  await me.clickSel("[data-new-tab]");
+  await me.waitFor("document.getElementById('new-menu')");
+  await look("new-menu", { full: false });
+  await me.clickSel("[data-new-tab]");
   await me.clickSel("[data-more-tab]");
   await me.waitFor("document.getElementById('more-menu')");
   await look("more-menu", { full: false });
@@ -94,13 +98,20 @@ try {
   await me.setValue(`#${room}-extra`, "triple sharing, breakfast and dinner");
   await me.setValue(`#${room}-qty`, 8);
   await me.setValue(`#${room}-rate`, 2500);
+  // On a phone a line just added opens as a sheet from the bottom.
+  await look("form-room-sheet", { full: false });
+  await me.clickSel("[data-phone-sheet-panel=open] [data-phone-done]");
   await me.click("Add item");
   await pause(300);
   const item = await me.eval("[...document.querySelectorAll('li[data-line-kind]')].pop().querySelector('[id$=-qty]').id.replace(/-qty$/, '')");
   await me.setValue(`#${item}-desc`, "Airport transfer");
   await me.setValue(`#${item}-rate`, 4500);
+  await me.clickSel("[data-phone-sheet-panel=open] [data-phone-done]");
   await me.setValue("#sch-0-amount", 10000);
   await look("form-filled");
+  await me.clickSel("li[data-schedule-row]:nth-child(2) [data-phone-line]");
+  await look("form-instalment-sheet", { full: false });
+  await me.clickSel("[data-phone-sheet-panel=open] [data-phone-done]");
   await me.click("preview");
   await look("form-preview");
   await me.click("edit");

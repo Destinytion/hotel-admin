@@ -4,7 +4,7 @@ import { DateInput } from "@/components/date-input";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "@/components/link";
 import { useRouter } from "next/navigation";
-import { Plus, Trash, X } from "@phosphor-icons/react";
+import { ArrowLeft, Plus, Trash, X } from "@phosphor-icons/react";
 import {
   Button,
   CompanyChip,
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { ConflictNotice, useEvery } from "@/components/live";
+import { PhoneSheet, openSheetOf, phoneCard, phoneLines } from "@/components/phone-sheet";
 import {
   GSTIN_HELP,
   PHONE_HELP,
@@ -31,6 +32,7 @@ import {
   hasField,
   stayDays,
   validPhone,
+  whenDue,
   type BookingDetails,
   type DocClient,
   type FormatField,
@@ -206,6 +208,20 @@ function GeneratorForm({
 
   const firstCompany = options.companies.find((c) => c.id === draft?.companyId) ?? options.companies[0];
   const [view, setView] = useState<"edit" | "preview">("edit");
+  // On a phone a charge or instalment just added opens at once, ready to fill in.
+  const [freshLine, setFreshLine] = useState<number | null>(null);
+  const [freshRow, setFreshRow] = useState(-1);
+  // Where the form was scrolled to when Preview was pressed in the bottom bar, to come back to the same place.
+  const editScroll = useRef(0);
+  function showPreview() {
+    editScroll.current = window.scrollY;
+    setView("preview");
+    requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+  }
+  function backToEdit() {
+    setView("edit");
+    requestAnimationFrame(() => window.scrollTo({ top: editScroll.current }));
+  }
   const [billId, setBillId] = useState(draft?.id);
   const [version, setVersion] = useState(draft?.version);
   const [companyId, setCompanyId] = useState(firstCompany.id);
@@ -397,6 +413,7 @@ function GeneratorForm({
     touch();
     // Taken here, not inside the update below: React may run that twice, which skipped numbers.
     const id = nextId.current++;
+    setFreshLine(id);
     setLines((prev) => [
       ...prev,
       {
@@ -512,8 +529,12 @@ function GeneratorForm({
     // After the form is back on screen (on a phone it may have been showing the preview).
     requestAnimationFrame(() => {
       const box = problem.field ? document.getElementById(problem.field) : null;
-      box?.scrollIntoView({ block: "center", behavior: "smooth" });
-      box?.focus({ preventScroll: true });
+      // On a phone the box may be in a sheet that is closed: open it, then go to the box.
+      openSheetOf(box);
+      requestAnimationFrame(() => {
+        box?.scrollIntoView({ block: "center", behavior: "smooth" });
+        box?.focus({ preventScroll: true });
+      });
     });
   }
 
@@ -671,10 +692,22 @@ function GeneratorForm({
   };
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    // The bottom bar is away on this screen (see MobileTabs), so the room kept for it is taken back.
+    <div className="flex min-h-dvh flex-col max-md:-mb-(--tabbar-h)">
+      {/* On a phone a mistake is said at the top, above any open sheet. */}
+      {error ? (
+        <p role="alert" data-phone-error className="fixed inset-x-3 top-3 z-[60] rounded-lg bg-bad px-3 py-2.5 text-body font-medium text-on-ink shadow-lg md:hidden">
+          {error}
+        </p>
+      ) : null}
       <PageHeader
         title={billId ? "Edit draft" : "Invoice Generator"}
         description={description}
+        back={
+          <Link href="/bills" aria-label="Back to Bills" className="grid size-11 place-items-center rounded-lg text-fg-2 active:bg-sunken">
+            <ArrowLeft size={20} />
+          </Link>
+        }
         actions={
           billId ? (
             <>
@@ -714,7 +747,7 @@ function GeneratorForm({
       <div className="grid flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         {/* ---------- form ---------- */}
         <div className={cx("flex flex-col", view === "preview" && "hidden lg:flex")}>
-          <div className="flex-1 space-y-7 p-4 md:p-6">
+          <div className="flex-1 space-y-7 p-4 max-md:space-y-5 max-md:bg-canvas max-md:px-3 md:p-6">
             {stale && draft ? (
               <ConflictNotice
                 who={draft.changedBy}
@@ -737,6 +770,7 @@ function GeneratorForm({
             ) : null}
 
             {/* 1. Which bill */}
+            <PhoneSheet card title="Format and date" line={format?.name ?? "Pick a format"} sub={isISODate(billDate) ? `Dated ${fmtDate(billDate)}` : "No date"} bodyClassName="md:contents">
             <div className="grid gap-4 sm:grid-cols-3">
               {options.companies.length > 1 ? (
                 <Field label="Bill from" htmlFor="company" className="sm:col-span-3">
@@ -773,12 +807,20 @@ function GeneratorForm({
                 />
               </Field>
             </div>
+            </PhoneSheet>
 
             {/* 2. Who it is to */}
             <section aria-labelledby="billto-heading" className="space-y-3">
               <h2 id="billto-heading" className="text-body font-semibold text-fg">
                 {quote ? "To" : "Billed to"}
               </h2>
+              <PhoneSheet
+                card
+                title={quote ? "To" : "Billed to"}
+                line={billTo.name.trim() || "Add the client"}
+                empty={!billTo.name.trim()}
+                sub={[billTo.phone.trim(), billTo.name.trim() && !matched ? "New client" : ""].filter(Boolean).join(" · ")}
+              >
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Name" htmlFor="client" className="sm:col-span-2">
                   <Input
@@ -845,6 +887,7 @@ function GeneratorForm({
                   />
                 </Field>
               </div>
+              </PhoneSheet>
             </section>
 
             {/* 3. The booking: typed once, rooms below follow its dates */}
@@ -852,6 +895,20 @@ function GeneratorForm({
               <h2 id="details-heading" className="text-body font-semibold text-fg">
                 Booking
               </h2>
+              <PhoneSheet
+                card
+                title="Booking"
+                line={details.hotelName.trim() || details.bookingRef.trim() || "Add the booking"}
+                empty={!details.hotelName.trim() && !details.bookingRef.trim()}
+                sub={[
+                  details.hotelName.trim() ? details.bookingRef.trim() : "",
+                  isISODate(details.checkIn) && isISODate(details.checkOut) ? `${fmtDate(details.checkIn)} to ${fmtDate(details.checkOut)}` : "",
+                  stay ? `${stay} night${stay === 1 ? "" : "s"}` : "",
+                  has("members") && details.members.trim() ? `${details.members.trim()} members` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              >
               <div className="grid gap-4 sm:grid-cols-2">
                 {has("eventName") ? (
                   <Field label="Event name" htmlFor="d-event" className="sm:col-span-2">
@@ -917,6 +974,7 @@ function GeneratorForm({
                   </Field>
                 ) : null}
               </div>
+              </PhoneSheet>
             </section>
 
             {/* 4. What is charged */}
@@ -929,11 +987,12 @@ function GeneratorForm({
                   Add rooms, food, transport or anything else you charge for.
                 </p>
               ) : (
-                <ul className="space-y-3">
+                <ul className={cx("space-y-3", phoneLines)}>
                   {lines.map((line) => (
                     <LineEditor
                       key={line.id}
                       line={line}
+                      startOpen={line.id === freshLine}
                       rooms={options.rooms}
                       services={options.services}
                       availability={availability[line.id]}
@@ -960,11 +1019,42 @@ function GeneratorForm({
                   {options.rooms.length ? "Other room" : "Add room"}
                 </Button>
               </div>
+              {/* Phone: the sums, under the charges. On a wide screen the preview beside the form shows them. */}
+              {lines.length ? (
+                <dl data-phone-sums className={cx("space-y-1.5 px-3.5 py-3 text-body tabular-nums md:hidden", phoneCard)}>
+                  <div className="flex justify-between gap-3 text-fg-2">
+                    <dt>Amount</dt>
+                    <dd>{inr(subtotal)}</dd>
+                  </div>
+                  {tax > 0 ? (
+                    <div className="flex justify-between gap-3 text-fg-2">
+                      <dt>GST {taxPercent}%</dt>
+                      <dd>{inr(tax)}</dd>
+                    </div>
+                  ) : null}
+                  {discountShown > 0 ? (
+                    <div className="flex justify-between gap-3 text-fg-2">
+                      <dt>Discount</dt>
+                      <dd>- {inr(discountShown)}</dd>
+                    </div>
+                  ) : null}
+                  <div className="flex justify-between gap-3 text-[16px] font-semibold text-fg">
+                    <dt>Total</dt>
+                    <dd>{inr(total)}</dd>
+                  </div>
+                </dl>
+              ) : null}
             </section>
 
             {/* 5. Tax, discount and note, next to the total */}
             {has("tax") || has("discount") || has("notes") || notes || noteOpen ? (
-              <section aria-label="Tax and notes" className="grid gap-4 sm:grid-cols-2">
+              <section aria-label="Tax and notes" className={cx("grid gap-4 max-md:gap-0 md:grid-cols-2", phoneLines)}>
+                <PhoneSheet
+                  className="md:contents"
+                  title="GST and discount"
+                  line="GST and discount"
+                  sub={`GST ${taxPercent || 0}%, ${discountShown > 0 ? `discount ${inr(discountShown)}` : "no discount"}`}
+                >
                 {has("tax") ? (
                   <Field label="GST %" htmlFor="tax">
                     <Input
@@ -1038,13 +1128,21 @@ function GeneratorForm({
                     </div>
                   </Field>
                 ) : null}
+                </PhoneSheet>
                 {has("notes") || notes || noteOpen ? (
+                  <PhoneSheet
+                    className="md:contents"
+                    title={quote ? "Letter" : layout === "proforma" ? "Payment note" : "Note"}
+                    line={notes.trim() ? (quote ? "Letter" : "Note") : quote ? "Add the letter" : "Add a note"}
+                    empty={!notes.trim()}
+                    sub={notes.trim().replace(/\s+/g, " ").slice(0, 70)}
+                  >
                   <Field
                     label={
                       quote ? "Letter" : layout === "proforma" ? "Payment note" : "Note"
                     }
                     htmlFor="notes"
-                    className="sm:col-span-2"
+                    className="md:col-span-2"
                   >
                     <Textarea
                       id="notes"
@@ -1056,6 +1154,7 @@ function GeneratorForm({
                       }}
                     />
                   </Field>
+                  </PhoneSheet>
                 ) : null}
               </section>
             ) : null}
@@ -1067,7 +1166,7 @@ function GeneratorForm({
 
             {/* 6. Quotation: when each part is paid, and who signs it */}
             {has("schedule") ? (
-              <section aria-labelledby="schedule-heading" className="@container space-y-3">
+              <section aria-labelledby="schedule-heading" className="space-y-3 md:@container">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h2 id="schedule-heading" className="text-body font-semibold text-fg">
                     Payment schedule
@@ -1076,13 +1175,29 @@ function GeneratorForm({
                     {scheduled > 0 ? `${inr(scheduled)} of ${inr(total)}` : ""}
                   </p>
                 </div>
-                <ul className="space-y-2">
+                <ul className={cx("space-y-2 max-md:space-y-0", phoneCard)}>
                   {schedule.map((r, i) => (
-                    <li key={i} data-schedule-row className="border-b border-line pb-3 last:border-0 @2xl:border-0 @2xl:pb-0 grid grid-cols-[minmax(0,1fr)_110px_36px] gap-2 @2xl:grid-cols-[minmax(0,1fr)_110px_180px_minmax(0,1.2fr)_36px] @2xl:items-end">
-                      <Field label={i === 0 ? "Instalment" : ""} htmlFor={`sch-${i}-label`}>
+                    <PhoneSheet
+                      as="li"
+                      key={i}
+                      data-schedule-row
+                      title={r.label.trim() || "Instalment"}
+                      line={r.label.trim() || "Instalment"}
+                      sub={whenDue(r) || "No due date yet"}
+                      right={inr(r.amount)}
+                      startOpen={i === freshRow}
+                      onRemove={() => {
+                        touch();
+                        setSchedule((rows) => rows.filter((_, j) => j !== i));
+                      }}
+                      className="border-b border-line pb-3 last:border-0 max-md:block max-md:pb-0 @2xl:border-0 @2xl:pb-0 grid grid-cols-[minmax(0,1fr)_110px_36px] gap-2 @2xl:grid-cols-[minmax(0,1fr)_110px_180px_minmax(0,1.2fr)_36px] @2xl:items-end"
+                      bodyClassName="max-md:space-y-4 md:contents"
+                    >
+                      {/* On a phone every box has its label; on a wide screen the first row's labels head the columns. */}
+                      <Field label="Instalment" labelClassName={i === 0 ? undefined : "md:hidden"} htmlFor={`sch-${i}-label`}>
                         <Input id={`sch-${i}-label`} aria-label="Instalment" value={r.label} onChange={(e) => setScheduleRow(i, { label: e.target.value })} />
                       </Field>
-                      <Field label={i === 0 ? "Amount" : ""} htmlFor={`sch-${i}-amount`}>
+                      <Field label="Amount" labelClassName={i === 0 ? undefined : "md:hidden"} htmlFor={`sch-${i}-amount`}>
                         <Input
                           id={`sch-${i}-amount`}
                           aria-label="Amount"
@@ -1097,10 +1212,10 @@ function GeneratorForm({
                         />
                       </Field>
                       {/* A date makes Home remind you before it is due; words cover "at check-in". */}
-                      <Field label={i === 0 ? "Due date" : ""} htmlFor={`sch-${i}-date`} className="col-span-full row-start-2 @2xl:col-span-1 @2xl:row-start-auto">
+                      <Field label="Due date" labelClassName={i === 0 ? undefined : "md:hidden"} htmlFor={`sch-${i}-date`} className="col-span-full row-start-2 @2xl:col-span-1 @2xl:row-start-auto">
                         <DateInput id={`sch-${i}-date`} aria-label="Due date" clearLabel="Clear installment due date" value={r.dueOn} onValueChange={(value) => setScheduleRow(i, { dueOn: value })} />
                       </Field>
-                      <Field label={i === 0 ? "Or in words" : ""} htmlFor={`sch-${i}-due`} className="col-span-full row-start-3 @2xl:col-span-1 @2xl:row-start-auto">
+                      <Field label="Or in words" labelClassName={i === 0 ? undefined : "md:hidden"} htmlFor={`sch-${i}-due`} className="col-span-full row-start-3 @2xl:col-span-1 @2xl:row-start-auto">
                         <div className="flex min-w-0 items-center gap-1">
                           <Input id={`sch-${i}-due`} aria-label="When, in words" placeholder="At check-in" className="min-w-0 flex-1" value={r.due} onChange={(e) => setScheduleRow(i, { due: e.target.value })} />
                           {r.due ? (
@@ -1122,7 +1237,7 @@ function GeneratorForm({
                       <Button
                         variant="ghost"
                         aria-label="Remove this instalment"
-                        className="px-0 @2xl:w-9"
+                        className="px-0 max-md:hidden @2xl:w-9"
                         onClick={() => {
                           touch();
                           setSchedule((rows) => rows.filter((_, j) => j !== i));
@@ -1130,13 +1245,14 @@ function GeneratorForm({
                       >
                         <Trash size={16} />
                       </Button>
-                    </li>
+                    </PhoneSheet>
                   ))}
                 </ul>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     onClick={() => {
                       touch();
+                      setFreshRow(schedule.length);
                       setSchedule((rows) => [...rows, { label: `Installment ${rows.length + 1}`, amount: 0, due: "", dueOn: "" }]);
                     }}
                   >
@@ -1166,6 +1282,13 @@ function GeneratorForm({
                 <h2 id="sign-heading" className="text-body font-semibold text-fg">
                   Signed by
                 </h2>
+                <PhoneSheet
+                  card
+                  title="Signed by"
+                  line={details.signName.trim() || "Add who signs it"}
+                  empty={!details.signName.trim()}
+                  sub={details.signPhone.trim() ? `Mob: ${details.signPhone.trim()}` : ""}
+                >
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Booking manager" htmlFor="d-sign-name">
                     <Input id="d-sign-name" value={details.signName} onChange={(e) => setDetail({ signName: e.target.value })} />
@@ -1174,17 +1297,18 @@ function GeneratorForm({
                     <Input id="d-sign-phone" type="tel" inputMode="tel" value={details.signPhone} onChange={(e) => setDetail({ signPhone: e.target.value })} />
                   </Field>
                 </div>
+                </PhoneSheet>
               </section>
             ) : null}
           </div>
 
-          <div className="sticky bottom-(--tabbar-h) z-10 border-t border-line bg-surface px-4 py-3 md:bottom-0 md:px-6">
+          <div className="sticky bottom-0 z-10 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 md:pb-3">
             {error ? (
-              <div className="mb-2">
+              <div className="mb-2 max-md:hidden">
                 <ErrorText>{error}</ErrorText>
               </div>
             ) : null}
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 max-md:gap-2">
               <div className="mr-auto min-w-0">
                 <p className="text-ui text-fg-3">{saved || "Total"}</p>
                 <p className="text-title font-semibold tracking-tight text-fg tabular-nums">{inr(total)}</p>
@@ -1224,6 +1348,10 @@ function GeneratorForm({
                 </>
               ) : (
                 <>
+                  {/* Where the preview is not beside the form: one tap from the bar, without going up to the tabs. */}
+                  <button type="button" data-preview-link onClick={showPreview} className="inline-flex h-11 items-center rounded-md px-2 text-body font-medium text-accent active:bg-sunken lg:hidden">
+                    Preview
+                  </button>
                   <Button onClick={() => save(false)} disabled={pending}>
                     {pending ? "Saving" : "Save draft"}
                   </Button>
@@ -1241,6 +1369,12 @@ function GeneratorForm({
           <div className="p-4 md:p-6 lg:sticky lg:top-0 lg:max-h-dvh lg:overflow-auto">
             <BillPaper data={paper} />
           </div>
+          {/* Phone: back to the form from the foot of the preview, at the place it was left. */}
+          <div className="sticky bottom-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
+            <Button data-back-to-edit className="w-full" onClick={backToEdit}>
+              Back to edit
+            </Button>
+          </div>
         </div>
       </div>
     </div>
@@ -1255,7 +1389,10 @@ function LineEditor({
   booking,
   onChange,
   onRemove,
+  startOpen = false,
 }: {
+  /** On a phone: open its sheet at once, for a line just added. */
+  startOpen?: boolean;
   line: Line;
   rooms: Options["rooms"];
   services: Options["services"];
@@ -1296,8 +1433,26 @@ function LineEditor({
     }
   }
 
+  // What the line reads as on a phone, before it is opened.
+  const named = (stockRoom ? rooms.find((r) => r.id === line.roomTypeId)?.label : line.description.split("\n")[0])?.trim() ?? "";
+  const counted = room
+    ? `${line.quantity || 0} room${line.quantity === 1 ? "" : "s"} × ${line.nights || 0} night${line.nights === 1 ? "" : "s"} × ${inr(line.rate)}`
+    : `${line.quantity || 0} × ${inr(line.rate)}${line.nights > 1 ? ` × ${line.nights} days` : ""}`;
+
   return (
-    <li data-line-kind={room ? (line.manual ? "typed-room" : "room") : "item"} className="@container rounded-lg border border-line p-3">
+    <PhoneSheet
+      as="li"
+      data-line-kind={room ? (line.manual ? "typed-room" : "room") : "item"}
+      title={room ? "Room" : "Item"}
+      line={named || (room ? "Add the room" : "Add the item")}
+      empty={!named}
+      sub={note?.bad ? note.text : counted}
+      bad={note?.bad}
+      right={inr(lineAmount(line))}
+      startOpen={startOpen}
+      onRemove={onRemove}
+      className="md:@container md:rounded-lg md:border md:border-line md:p-3"
+    >
       {/* Laid out by the width of this card, not of the screen: beside the preview the form is narrow even on a wide screen. */}
       <div
         className={cx(
@@ -1387,7 +1542,7 @@ function LineEditor({
 
         {showDates ? (
           <>
-            <Field label="Check-in" htmlFor={`${p}-in`}>
+            <Field label="Check-in" htmlFor={`${p}-in`} className="max-md:col-span-full">
               <DateInput
                 id={`${p}-in`}
                 clearLabel="Clear room check-in date"
@@ -1460,7 +1615,7 @@ function LineEditor({
           variant="ghost"
           onClick={onRemove}
           aria-label="Remove this line"
-          className="col-span-full px-0 @xl:col-span-1 @xl:w-9"
+          className="col-span-full px-0 max-md:hidden @xl:col-span-1 @xl:w-9"
         >
           <Trash size={16} />
           <span className="@xl:hidden">Remove</span>
@@ -1508,6 +1663,6 @@ function LineEditor({
           Amount <span className="font-medium text-fg">{inr(lineAmount(line))}</span>
         </span>
       </div>
-    </li>
+    </PhoneSheet>
   );
 }

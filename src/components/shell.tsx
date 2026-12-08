@@ -13,6 +13,7 @@ import {
   Files,
   GearSix,
   House,
+  Plus,
   Receipt,
   UploadSimple,
   UsersThree,
@@ -23,7 +24,7 @@ import { SearchButton } from "@/components/command-palette";
 
 const NAV = [
   { href: "/", label: "Home", short: "Home", icon: House, built: true, tab: true },
-  { href: "/bill-generator", label: "Invoice Generator", short: "New invoice", icon: Receipt, built: true, tab: true },
+  { href: "/bill-generator", label: "Invoice Generator", short: "New invoice", icon: Receipt, built: true, tab: false },
   { href: "/bills", label: "Bills", short: "Bills", icon: Files, built: true, tab: true },
   { href: "/clients", label: "Clients", short: "Clients", icon: UsersThree, built: true, tab: true },
   { href: "/inventory", label: "Inventory", short: "Inventory", icon: Bed, built: true, tab: false },
@@ -47,7 +48,15 @@ function toggleTheme() {
 const isActive = (pathname: string, href: string) =>
   href === "/" ? pathname === "/" : pathname.startsWith(href);
 
-/** On a phone the bottom bar holds four screens; the rest open from "More". */
+/** What the round New button on a phone offers, each opening the form in that format. */
+const NEW = [
+  { layout: "quotation", label: "Quotation", hint: "A price for the client to accept" },
+  { layout: "proforma", label: "Proforma invoice", hint: "Ask for payment before the stay" },
+  { layout: "gst", label: "GST invoice", hint: "The final bill, with GSTINs" },
+  { layout: "non-gst", label: "Non-GST bill", hint: "For a client without GST" },
+];
+
+/** On a phone the bottom bar holds three screens and New; the rest open from "More". */
 const MORE = [
   { href: "/payments", label: "Payments", icon: Wallet },
   { href: "/payments/hotels", label: "Payments to hotels", icon: Buildings },
@@ -141,7 +150,8 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   // Inventory and what hotels are owed (worked out from it) are hidden together.
   const more = MORE.filter((item) => inventory || (item.href !== "/inventory" && item.href !== "/payments/hotels"));
   const tabs = NAV.filter((item) => item.tab);
-  const [open, setOpen] = useState(false);
+  // Which list is open above the bar: the other screens, or what to make.
+  const [open, setOpen] = useState<"more" | "new" | null>(null);
   // The screen from the More list that is open, if any: it lights up More. The longest
   // match wins, so "Payments" does not light up on "Payments to hotels".
   const current = [...more]
@@ -151,24 +161,49 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") setOpen(null);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
+
+  // While a bill is being made the bar is away: the form has its own bar, with the total and Submit.
+  if (pathname.startsWith("/bill-generator")) return null;
 
   const tabClass = (active: boolean) =>
     cx("flex flex-col items-center justify-center gap-0.5 text-ui", active ? "font-medium text-fg" : "text-fg-3");
 
   return (
     <>
-      {open ? (
+      {open === "new" ? (
         <div className="fixed inset-0 z-20 md:hidden print:hidden">
-          <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="absolute inset-0 bg-black/30" />
+          <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="absolute inset-0 bg-[rgb(0_0_0/0.45)]" />
+          <nav
+            id="new-menu"
+            aria-label="What are you making?"
+            className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
+          >
+            <p className="px-5 pt-4 pb-2 text-[17px] font-semibold text-fg">What are you making?</p>
+            <ul className="divide-y divide-line">
+              {NEW.map((item) => (
+                <li key={item.layout}>
+                  <Link href={`/bill-generator?format=${item.layout}`} onClick={() => setOpen(null)} className="flex min-h-15 flex-col justify-center px-5 py-2.5 active:bg-sunken">
+                    <span className="text-[16px] font-semibold text-fg">{item.label}</span>
+                    <span className="text-body text-fg-2">{item.hint}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+      ) : null}
+      {open === "more" ? (
+        <div className="fixed inset-0 z-20 md:hidden print:hidden">
+          <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="absolute inset-0 bg-[rgb(0_0_0/0.45)]" />
           <nav
             id="more-menu"
             aria-label="More"
-            className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-xl border-t border-line bg-surface pb-2 shadow-lg"
+            className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
           >
             <ul className="divide-y divide-line">
               {more.map((item) => {
@@ -178,9 +213,9 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
                   <li key={item.href}>
                     <Link
                       href={item.href}
-                      onClick={() => setOpen(false)}
+                      onClick={() => setOpen(null)}
                       aria-current={active ? "page" : undefined}
-                      className={cx("flex h-13 items-center gap-3 px-5 text-body", active ? "font-medium text-fg" : "text-fg")}
+                      className={cx("flex h-13 items-center gap-3 px-5 text-[16px]", active ? "font-medium text-fg" : "text-fg")}
                     >
                       <Icon size={20} weight={active ? "fill" : "regular"} className={active ? "text-fg" : "text-fg-2"} />
                       {item.label}
@@ -193,9 +228,9 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
                   type="button"
                   onClick={() => {
                     toggleTheme();
-                    setOpen(false);
+                    setOpen(null);
                   }}
-                  className="flex h-13 w-full items-center gap-3 px-5 text-left text-body text-fg"
+                  className="flex h-13 w-full items-center gap-3 px-5 text-left text-[16px] text-fg"
                 >
                   <CircleHalf size={20} className="text-fg-2" />
                   Light or dark
@@ -209,16 +244,17 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
         aria-label="Main"
         className="fixed inset-x-0 bottom-0 z-20 grid h-(--tabbar-h) grid-cols-5 border-t border-line bg-canvas pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
       >
-        {tabs.map((item) => {
+        {tabs.map((item, i) => {
           const Icon = item.icon;
           const active = !open && isActive(pathname, item.href);
           return (
             <Link
               key={item.href}
               href={item.href}
-              onClick={() => setOpen(false)}
+              onClick={() => setOpen(null)}
               aria-current={active ? "page" : undefined}
-              className={tabClass(active)}
+              // Home and Bills, then New in the middle, then Clients.
+              className={cx(tabClass(active), "row-start-1", i >= 2 && "col-start-4")}
             >
               <Icon size={22} weight={active ? "fill" : "regular"} />
               {item.short}
@@ -227,13 +263,26 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
         })}
         <button
           type="button"
-          data-more-tab
-          aria-expanded={open}
-          aria-controls="more-menu"
-          onClick={() => setOpen((o) => !o)}
-          className={tabClass(open || inMore)}
+          data-new-tab
+          aria-label="New bill or quotation"
+          aria-expanded={open === "new"}
+          aria-controls="new-menu"
+          onClick={() => setOpen((o) => (o === "new" ? null : "new"))}
+          className="col-start-3 row-start-1 flex items-center justify-center"
         >
-          <DotsThreeOutline size={22} weight={open || inMore ? "fill" : "regular"} />
+          <span className="grid size-11 place-items-center rounded-full bg-ink text-on-ink">
+            <Plus size={22} weight="bold" />
+          </span>
+        </button>
+        <button
+          type="button"
+          data-more-tab
+          aria-expanded={open === "more"}
+          aria-controls="more-menu"
+          onClick={() => setOpen((o) => (o === "more" ? null : "more"))}
+          className={cx(tabClass(open === "more" || (!open && inMore)), "col-start-5 row-start-1")}
+        >
+          <DotsThreeOutline size={22} weight={open === "more" || (!open && inMore) ? "fill" : "regular"} />
           More
         </button>
       </nav>

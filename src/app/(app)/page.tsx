@@ -460,7 +460,7 @@ async function HomeContent() {
           </h1>
           <p className="text-body text-fg-2">{summary.charAt(0).toUpperCase() + summary.slice(1)}{summary.endsWith(".") ? "" : "."}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 max-md:hidden">
           <Link
             href="/bill-generator"
             className="inline-flex h-11 items-center rounded-md border border-line bg-surface px-3 text-body font-medium text-fg hover:bg-sunken md:h-10"
@@ -477,15 +477,17 @@ async function HomeContent() {
       </header>
 
       {/* Money */}
-      <div className={cx("grid gap-3", hotelsShown ? "md:grid-cols-3" : "md:grid-cols-2")}>
+      <div className={cx("grid gap-3", hotelsShown ? "md:grid-cols-3" : "grid-cols-2 max-md:[&>a]:p-3.5")}>
         <Link href="/bills" className={cx(card, "transition-colors duration-150 hover:bg-sunken")}>
           <span className="flex items-center gap-2 text-ui font-medium text-fg-2">
             <span className="grid size-7 place-items-center rounded-full bg-warn-soft text-warn" aria-hidden>
               <HandCoins size={16} />
             </span>
-            To collect from clients
+            <span>
+              To collect<span className="max-md:hidden"> from clients</span>
+            </span>
           </span>
-          <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums">{inr(m.to_collect)}</span>
+          <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums max-md:mt-2 max-md:text-[21px] max-md:leading-[28px]">{inr(m.to_collect)}</span>
           <span className="block text-ui text-fg-3">
             {m.owing || m.booked
               ? `from ${[
@@ -505,7 +507,7 @@ async function HomeContent() {
             </span>
             Collected this month
           </span>
-          <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums">{inr(m.collected)}</span>
+          <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums max-md:mt-2 max-md:text-[21px] max-md:leading-[28px]">{inr(m.collected)}</span>
           {collectedShare !== null ? (
             <>
               <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-sunken" role="img" aria-label={`${collectedShare} percent of this month's billing collected`}>
@@ -527,7 +529,7 @@ async function HomeContent() {
             </span>
             To pay hotels
           </span>
-          <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums">{inr(toPayHotels)}</span>
+          <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums max-md:mt-2 max-md:text-[21px] max-md:leading-[28px]">{inr(toPayHotels)}</span>
           <span className="block text-ui text-fg-3">
             {hotelBalances.length ? `${hotelBalances.length} hotel${hotelBalances.length > 1 ? "s" : ""}` : "Nothing owed to hotels"}
           </span>
@@ -579,15 +581,15 @@ async function HomeContent() {
           ) : (
             <ul className="divide-y divide-line">
               {shown.map((t) => (
-                <li key={t.key} className="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap">
+                <li key={t.key} className="flex flex-wrap items-center gap-3 py-3 md:flex-nowrap">
                   <span className={cx("grid size-10 shrink-0 place-items-center rounded-lg", KINDS[t.kind].tile)} aria-hidden>
                     {KINDS[t.kind].icon}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-body text-fg [&_b]:font-semibold">{t.text}</p>
+                    <p className="text-body text-fg max-md:text-[15px] [&_b]:font-semibold">{t.text}</p>
                     <p className="text-ui text-fg-3">{t.sub}</p>
                   </div>
-                  <div className="flex shrink-0 gap-2">
+                  <div className="flex shrink-0 gap-2 max-md:basis-full max-md:pl-[52px]">
                     {t.action.external ? (
                       <a
                         href={t.action.href}

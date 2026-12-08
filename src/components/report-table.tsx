@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { DownloadSimple } from "@phosphor-icons/react";
+import { CaretDown, DownloadSimple } from "@phosphor-icons/react";
 import { Button, cx } from "@/components/ui";
 import { downloadCsv, toCsv, type CsvValue } from "@/lib/csv";
 import { inr } from "@/lib/format";
@@ -37,6 +37,7 @@ export function ReportTable<T>({
   filename,
   empty,
   card,
+  cardLine,
 }: {
   /**
    * On a phone a wide table runs off the screen, so each row is shown as a
@@ -44,6 +45,8 @@ export function ReportTable<T>({
    * lines. Give this to lay the card out another way.
    */
   card?: (row: T) => ReactNode;
+  /** On a phone each row is one short line that opens on a tap. Give this to say what that line reads. */
+  cardLine?: (row: T) => { title: ReactNode; sub?: ReactNode; right: ReactNode };
   id: string;
   title: string;
   note?: ReactNode;
@@ -130,15 +133,37 @@ export function ReportTable<T>({
         <div className="md:hidden" data-cards>
           <ul className="divide-y divide-line">
             {rows.map((row) => (
-              <li key={rowKey(row)} className="px-4 py-3">
+              <li key={rowKey(row)}>
+                {/*
+                  One short line for each row: its name and the figure the table is about.
+                  Tapping it opens the rest. A table's own card, if it has one, is what opens.
+                */}
+                <details className="group">
+                  <summary className="flex min-h-13 cursor-pointer list-none items-center gap-3 px-4 py-2.5 active:bg-sunken [&::-webkit-details-marker]:hidden">
+                    {(() => {
+                      const line = cardLine?.(row);
+                      const last = columns[columns.length - 1];
+                      return (
+                        <>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[15px] font-medium text-fg [overflow-wrap:anywhere]">
+                              {line ? line.title : columns[0].display ? columns[0].display(row) : show(columns[0].value(row), columns[0].kind)}
+                            </span>
+                            {line?.sub ? <span className="block text-ui text-fg-3">{line.sub}</span> : null}
+                          </span>
+                          <span className="shrink-0 text-[15px] font-semibold text-fg tabular-nums">
+                            {line ? line.right : last.display ? last.display(row) : show(last.value(row), last.kind)}
+                          </span>
+                        </>
+                      );
+                    })()}
+                    <CaretDown size={14} weight="bold" aria-hidden className="shrink-0 text-fg-3 transition-transform duration-150 group-open:rotate-180" />
+                  </summary>
+                  <div className="px-4 pb-3">
                 {card ? (
                   card(row)
                 ) : (
-                  <>
-                    <div className="text-body font-medium text-fg">
-                      {columns[0].display ? columns[0].display(row) : show(columns[0].value(row), columns[0].kind)}
-                    </div>
-                    <dl className="mt-1 space-y-0.5 text-ui">
+                    <dl className="space-y-0.5 text-ui">
                       {columns.slice(1).map((c, i, rest) => {
                         const value = c.value(row);
                         // Empty and zero figures are left out, except the last one, which is the figure the table is about.
@@ -153,8 +178,9 @@ export function ReportTable<T>({
                         );
                       })}
                     </dl>
-                  </>
                 )}
+                  </div>
+                </details>
               </li>
             ))}
           </ul>

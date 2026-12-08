@@ -2,6 +2,7 @@ import { AlignmentType, Document, Footer, Header, Packer, PageNumber, Paragraph,
 import {
   detailRows,
   fixedNotes,
+  fixedNotesInline,
   gstTable,
   gstinLine,
   showsClientGstin,
@@ -235,7 +236,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // The fixed notes for this kind of document; only their blanks follow the bill.
   const fixed = fixedNotes(doc);
-  if (fixed) {
+  if (fixed && !fixedNotesInline(fixed)) {
     blocks.push(
       para(fixed.heading, { bold: true, size: 10, color: accent, after: 80 }),
       ...fixed.points.map((point) => para(`•  ${point}`, { after: 30 })),
@@ -273,6 +274,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     ),
     gap(120),
   );
+  if (fixed && fixedNotesInline(fixed)) blocks.push(para([run(`${fixed.heading}: `, { bold: true }), run(fixed.lines.join(" "))], { after: 120 }));
   if (!rateCol && doc.notes) blocks.push(para(doc.notes, { color: muted, after: 120 }));
   if (company.terms) blocks.push(para(company.terms, { color: muted, after: 120 }));
 

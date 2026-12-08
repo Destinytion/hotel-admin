@@ -6,6 +6,7 @@ import styles from "./bill-paper.module.css";
 import {
   detailRows,
   fixedNotes,
+  fixedNotesInline,
   gstTable,
   gstinLine,
   showsClientGstin,
@@ -310,7 +311,7 @@ export function BillPaper({ data }: { data: PaperData }) {
       ) : null}
 
       {/* The fixed notes for this kind of document; only their blanks follow the bill. */}
-      {fixed ? (
+      {fixed && !fixedNotesInline(fixed) ? (
         <section data-fixed-notes className="mt-4 break-inside-avoid">
           <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
             {fixed.heading}
@@ -360,6 +361,12 @@ export function BillPaper({ data }: { data: PaperData }) {
         <section className="rounded-md border border-paper-line bg-(--bill-panel) p-3">
           <p className="whitespace-pre-line">{company.bankDetails}</p>
         </section>
+      ) : null}
+      {fixed && fixedNotesInline(fixed) ? (
+        <p data-fixed-notes className="mt-2">
+          <span className="font-semibold">{fixed.heading}: </span>
+          {fixed.lines.join(" ")}
+        </p>
       ) : null}
       {!rateCol && data.notes ? <p className="mt-3 whitespace-pre-wrap text-paper-muted">{data.notes}</p> : null}
       {company.terms ? <p className="mt-2 whitespace-pre-wrap text-paper-muted">{company.terms}</p> : null}
