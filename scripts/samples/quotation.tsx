@@ -36,7 +36,7 @@ const doc: BillDoc = {
     registration: "23AERPU4151P1ZR",
     email: "destinytionhospitalityandevent@gmail.com",
     phone: "",
-    bankDetails: "Bank Name- Central Bank of India",
+    bankDetails: "Bank name: Central Bank of India",
     terms: "",
   },
   client: { name: "IIT Indore Cultural Team", address: "Simrol, Indore", registration: "", contact: "", phone: "" },

@@ -40,9 +40,13 @@ try {
   await me.goto("/bill-generator?format=quotation");
   await me.ready("#client");
   record("a blank form has no Start fresh yet", !(await me.eval("Boolean(document.querySelector('[data-start-fresh]'))")));
+  // While the name box has the cursor nothing is saved: a half-typed name would become a new client.
+  await me.eval("document.getElementById('client').focus()");
   await me.setValue("#client", NAME);
   await pause(3500);
-  record("a client alone is not saved: there is no charge yet", !(await me.eval("location.search.includes('bill=')")) && (await state()) === "Total", await state());
+  record("nothing is saved while the client's name is being typed", !(await me.eval("location.search.includes('bill=')")) && (await state()) === "Total", await state());
+  await me.eval("document.getElementById('client').blur()");
+  record("once the name is typed, the bill saves itself as a draft, with no charge yet", (await saved()) && (await me.eval("location.search.includes('bill=')")), await state());
   await me.click("Add room");
   await pause(300);
   let line = await lastLine();
@@ -50,7 +54,7 @@ try {
   await me.setValue(`#${line}-rate`, 2500);
   // Something only this form's boxes carry, to tell whether the form was started again.
   await me.eval(`document.getElementById('${line}-rate').focus(); document.getElementById('client').dataset.same = 'yes'`);
-  record("it saves itself as a draft a moment after the typing stops", await saved(), await state());
+  record("a charge added is saved a moment after the typing stops", await saved(), await state());
   record("the address is the draft's", await me.eval("location.pathname === '/bill-generator' && location.search.includes('bill=')"), await me.eval("location.search"));
   const billId = await me.eval("new URLSearchParams(location.search).get('bill')");
   record("the form was not started again: same boxes, same cursor", (await me.eval("document.getElementById('client').dataset.same")) === "yes" && (await me.eval("document.activeElement?.id")) === `${line}-rate`, await me.eval("document.activeElement?.id"));

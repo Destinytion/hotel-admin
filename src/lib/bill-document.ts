@@ -16,8 +16,12 @@ export const LAYOUTS: { key: Layout; label: string }[] = [
   { key: "quotation", label: "Quotation" },
 ];
 
-/** The letter on the user's own Quotation, put in the notes of a new quotation to edit as needed. */
+/** The letter on the user's own Quotation, put in the notes of a new quotation to edit as needed. Proofread at the user's request. */
 export const QUOTATION_NOTE =
+  "Greetings!\n\nDear Team,\nThis is with reference to your enquiry. Below is the quotation for your accommodation arrangements.";
+
+/** The letter as it was before it was proofread: drafts started then still carry it, and it counts as not typed. */
+export const OLD_QUOTATION_NOTE =
   "Greetings!!!\n\nDear Team,\nThis is with reference to your enquiry. Below is the Quotation for your accommodation arrangements.";
 
 export const asLayout = (value: unknown): Layout =>

@@ -24,6 +24,7 @@ import { PhoneSheet, openSheetOf, phoneCard, phoneLines } from "@/components/pho
 import {
   GSTIN_HELP,
   PHONE_HELP,
+  OLD_QUOTATION_NOTE,
   QUOTATION_NOTE,
   billTotals,
   cleanMembers,
@@ -232,7 +233,8 @@ function GeneratorForm({
   const [freshRow, setFreshRow] = useState(-1);
   // Where the form was scrolled to when Preview was pressed in the bottom bar, to come back to the same place.
   // On a phone the preview is the whole A4 page, or the same bill laid out to read; the switch is in the preview's bottom bar.
-  const [previewMode, setPreviewMode] = useState<PreviewMode>("page");
+  // Easy read first, at the user's request; the switch shows the whole A4 page.
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("read");
   const editScroll = useRef(0);
   function showPreview() {
     editScroll.current = window.scrollY;
@@ -328,7 +330,7 @@ function GeneratorForm({
     setFormatId(id);
     const next = company.formats.find((f) => f.id === id)?.layout;
     const starter: Partial<Record<Layout, string>> = { quotation: QUOTATION_NOTE };
-    const untouched = !notes.trim() || Object.values(starter).includes(notes);
+    const untouched = !notes.trim() || Object.values(starter).includes(notes) || notes === OLD_QUOTATION_NOTE;
     if (untouched) setNotes(next ? (starter[next] ?? "") : "");
     if (next === "quotation") {
       if (!schedule.length) setSchedule(defaultSchedule());
@@ -660,8 +662,8 @@ function GeneratorForm({
     () => null,
   );
   /*
-    Saving by itself. Once the bill has a client and a charge, it is saved as a
-    draft a moment after the typing stops, and again after each change, so it
+    Saving by itself. Once the bill has a client's name, it is saved as a
+    draft a moment after the typing stops (charges can come later), and again after each change, so it
     is there for the team and on any other device. It waits while the client's
     name is being typed (a half-typed name would be saved as a new client) and,
     on a phone, while a sheet is open. A save that is refused (a phone number
@@ -675,7 +677,8 @@ function GeneratorForm({
   useEffect(() => {
     latest.current = snapshotJson;
   }, [snapshotJson]);
-  const canAutosave = dirty && !pending && !confirming && !stale && auto !== "saving" && billTo.name.trim() !== "" && lines.length > 0;
+  // Not while Start fresh is asking whether to clear it.
+  const canAutosave = dirty && !pending && !confirming && !confirmFresh && !stale && auto !== "saving" && billTo.name.trim() !== "";
   const saveQuietly = useEffectEvent(async () => {
     const typingName = document.activeElement instanceof HTMLElement && document.activeElement.id === "client";
     // Sheets exist only on a phone; on a wide screen a line just added counts as "open" but nothing is covering the form.

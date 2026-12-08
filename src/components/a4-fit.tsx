@@ -18,6 +18,8 @@ const watchNarrow = (notify: () => void) => {
   sits in the bar at the foot of the preview, so it is in reach however far
   down the bill has been scrolled:
 
+  It opens in "Easy read" (the bill form starts it there).
+
   "A4 page" is the sheet the client gets, drawn at its real A4 width and
   shrunk to fit the screen: the same columns and line breaks, in miniature.
   "Zoom in" shows it full size, to slide around; pinching works as well.

@@ -255,7 +255,7 @@ try {
     "Rupees Forty Nine Thousand Four Hundred Only",
     // The fixed notes; the blanks left empty here are left out.
     "Important Notes", "Full payment should be paid at the time of check-in.", "No refund for self-cancellation.",
-    "All disputes are subject to Indore jurisdiction only.", "Looking forward to hosting your team at", "Current Account Details", "Bank Name- Central Bank of India", "Account number = 5320185694", "Ifsc code- CBIN0281384",
+    "All disputes are subject to Indore jurisdiction only.", "Looking forward to hosting your team at", "Current Account Details", "Bank name: Central Bank of India", "Account number: 5320185694", "IFSC code: CBIN0281384",
   ];
   miss = missingFrom(f.pdfText.text.toUpperCase(), proWanted.map((w) => w.toUpperCase()));
   record("the proforma PDF has every part of its format", miss.length === 0, miss.join(" | "));
