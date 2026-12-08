@@ -1110,20 +1110,21 @@ function GeneratorForm({
                   ))}
                 </ul>
               )}
+              {/* Rooms are what is billed most, so Add room comes first and stands out; Add item is beside it. */}
               <div className="flex flex-wrap gap-2">
-                <Button onClick={() => addLine("other")}>
-                  <Plus size={16} weight="bold" />
-                  Add item
-                </Button>
                 {options.rooms.length ? (
                   <Button onClick={() => addLine("room")}>
                     <Plus size={16} weight="bold" />
                     Add room
                   </Button>
                 ) : null}
-                <Button variant="ghost" onClick={() => addLine("room", true)}>
+                <Button variant={options.rooms.length ? "ghost" : "secondary"} onClick={() => addLine("room", true)}>
                   <Plus size={16} weight="bold" />
                   {options.rooms.length ? "Other room" : "Add room"}
+                </Button>
+                <Button variant="ghost" onClick={() => addLine("other")}>
+                  <Plus size={16} weight="bold" />
+                  Add item
                 </Button>
               </div>
               {/* Phone: the sums, under the charges. On a wide screen the preview beside the form shows them. */}
