@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "@/components/link";
 import { CompanyChip, EmptyState, Input, PageHeader, StatusBadge, cx } from "@/components/ui";
 import { billState } from "@/lib/bill-state";
-import { fmtDateLong, inr } from "@/lib/format";
+import { fmtDate, fmtDateLong, inr } from "@/lib/format";
 import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
 
 export type BillRow = {
@@ -24,6 +24,8 @@ export type BillRow = {
   /** Money taken on a quotation or proforma itself. */
   received: number;
   title: string;
+  /** Which of the four formats: gst, non-gst, proforma or quotation. */
+  layout: string;
   clientId: string;
   client: string;
   /** The team this is for: one client, say a college, can send several. */
@@ -89,6 +91,53 @@ function byCollege(rows: BillRow[]): CollegeGroup[] {
       due: all.reduce((sum, r) => sum + stillDue(r), 0),
     };
   });
+}
+
+/*
+  Phone. Each row says what the document is in words ("Invoice 0007"), the
+  rows sit under date headings, and the chips are what people look for: live
+  bills, drafts, money to collect, paid, and the closed ones (declined,
+  revised, converted, cancelled) kept out of the way.
+*/
+const PHONE_FILTERS = ["all", "drafts", "collect", "paid", "closed"] as const;
+type PhoneFilter = (typeof PHONE_FILTERS)[number];
+const PHONE_LABEL: Record<PhoneFilter, string> = { all: "All", drafts: "Drafts", collect: "To collect", paid: "Paid", closed: "Closed" };
+const closed = (r: BillRow) => r.status === "cancelled" || (r.status === "final" && !r.isSale && r.converted);
+const PHONE_TEST: Record<PhoneFilter, (r: BillRow) => boolean> = {
+  all: (r) => !closed(r),
+  drafts: (r) => r.status === "draft",
+  collect: (r) => stillDue(r) > 0.004,
+  paid: (r) => r.status === "final" && r.isSale && r.paid >= r.total,
+  closed,
+};
+
+/*
+  "GST bill 0005", "Non-GST bill 0005", "Booking 0012", "Quotation draft". The
+  two bills are named apart: each has its own numbers, so both can be 0005.
+*/
+function shortName(r: BillRow) {
+  const kind =
+    r.layout === "quotation"
+      ? r.confirmed && r.status === "final"
+        ? "Booking"
+        : "Quotation"
+      : r.layout === "proforma"
+        ? "Proforma"
+        : r.layout === "gst"
+          ? "GST bill"
+          : "Non-GST bill";
+  const tail = r.number?.split("/").pop();
+  return tail ? `${kind} ${tail}` : `${kind} draft`;
+}
+
+/** The heading a bill's date falls under: Today, This week, Earlier in December, November, November 2025. */
+function dateHeading(date: string, today: string) {
+  const days = Math.round((Date.parse(today) - Date.parse(date)) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days < 7) return "This week";
+  const month = MONTH_NAMES[Number(date.slice(5, 7)) - 1];
+  if (date.slice(0, 7) === today.slice(0, 7)) return `Earlier in ${month}`;
+  return date.slice(0, 4) === today.slice(0, 4) ? month : `${month} ${date.slice(0, 4)}`;
 }
 
 /** "10,000 received" on a bill part paid, or on a booking with an advance on it. */
@@ -174,8 +223,11 @@ function FoundByCollege({ rows }: { rows: BillRow[] }) {
   );
 }
 
-export function BillsClient({ rows }: { rows: BillRow[] }) {
+export function BillsClient({ rows, today }: { rows: BillRow[]; today: string }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
+  // Phone: its own chips, and a company chip once there is more than one company.
+  const [phoneFilter, setPhoneFilter] = useState<PhoneFilter>("all");
+  const [phoneCompany, setPhoneCompany] = useState("");
   const [month, setMonth] = useState("");
   const [query, setQuery] = useState("");
   // The months that have bills, newest first.
@@ -188,6 +240,24 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
   const visible = asked ? inView.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : inView;
   // Drafts have no number yet, so they never go in a download. The ZIP is the whole month, whatever is searched.
   const downloadable = inView.filter((r) => r.status !== "draft").length;
+  // Phone: the companies these bills are from; with two or more, each row is tagged and there are company chips.
+  const companies = [...new Map(rows.map((r) => [r.company, { name: r.company, initials: r.initials, color: r.color }])).values()];
+  const twoCompanies = companies.length > 1;
+  const phoneRows = (asked ? rows.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : rows)
+    .filter(PHONE_TEST[phoneFilter])
+    .filter((r) => !phoneCompany || r.company === phoneCompany);
+  const phoneGroups: { heading: string; rows: BillRow[] }[] = [];
+  for (const r of phoneRows) {
+    const heading = dateHeading(r.billDate, today);
+    const last = phoneGroups[phoneGroups.length - 1];
+    if (last && last.heading === heading) last.rows.push(r);
+    else phoneGroups.push({ heading, rows: [r] });
+  }
+  const chip = (on: boolean) =>
+    cx(
+      "inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-body font-medium",
+      on ? "border-ink bg-ink text-on-ink" : "border-line bg-surface text-fg-2",
+    );
   const downloadHref =
     month && filter !== "draft"
       ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : ""}`
@@ -199,7 +269,8 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
         title="Bills"
         description={rows.length === 1 ? "1 bill" : `${rows.length} bills`}
         actions={
-          <Link href="/bill-generator" className={newBillLink}>
+          // On a phone the + in the bottom bar does this.
+          <Link href="/bill-generator" className={cx(newBillLink, "max-md:hidden")}>
             New bill
           </Link>
         }
@@ -232,7 +303,28 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
               />
             </div>
             {/* On a phone the status and the month are one row of chips that slides sideways. */}
-            <div data-filter-chips className="max-md:-mx-4 max-md:flex max-md:w-screen max-md:gap-2 max-md:overflow-x-auto max-md:px-4 max-md:[scrollbar-width:none] md:contents">
+            {/* Phone: its own chips. */}
+            <div data-phone-chips className="-mx-4 flex w-screen gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:hidden">
+              {PHONE_FILTERS.map((f) => (
+                <button key={f} type="button" aria-pressed={phoneFilter === f} onClick={() => setPhoneFilter(f)} className={chip(phoneFilter === f)}>
+                  {PHONE_LABEL[f]}
+                </button>
+              ))}
+            </div>
+            {twoCompanies ? (
+              <div data-company-chips className="-mx-4 -mt-1 flex w-screen gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:hidden">
+                <button type="button" aria-pressed={!phoneCompany} onClick={() => setPhoneCompany("")} className={cx(chip(!phoneCompany), "h-9 text-ui")}>
+                  All companies
+                </button>
+                {companies.map((c) => (
+                  <button key={c.name} type="button" aria-pressed={phoneCompany === c.name} onClick={() => setPhoneCompany(c.name)} className={cx(chip(phoneCompany === c.name), "h-9 text-ui")}>
+                    <span aria-hidden className="size-2 rounded-full" style={{ backgroundColor: c.color }} />
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div data-filter-chips className="contents max-md:hidden">
             {/* Month: shows that month's bills, and lets them all be downloaded at once. */}
             <label className="relative flex items-center gap-2 text-ui text-fg-2 max-md:order-last max-md:shrink-0">
               <span className="sr-only">Month</span>
@@ -346,31 +438,50 @@ export function BillsClient({ rows }: { rows: BillRow[] }) {
                 </tbody>
               </table>
 
-              <ul className="divide-y divide-line border-y border-line md:hidden">
-                {visible.map((r) => {
-                  const state = billState(r);
-                  return (
-                    <li key={r.id}>
-                      <Link href={hrefFor(r)} className="flex items-center gap-3 px-4 py-3">
-                        <CompanyChip initials={r.initials} color={r.color} />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-body font-medium text-fg">
-                            {r.client}
-                            {r.team ? <span className="font-normal text-fg-3"> · {r.team}</span> : null}
-                          </p>
-                          <p className="truncate text-ui text-fg-3 tabular-nums">
-                            {r.number ?? "Draft"}, {fmtDateLong(r.billDate)}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-body font-medium text-fg tabular-nums">{inr(r.total)}</p>
-                          <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
-                        </div>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
+              {/* Phone: under date headings, each row saying what it is. */}
+              <div data-phone-bills className="pb-4 md:hidden">
+                {phoneGroups.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-body text-fg-2">Nothing here.</p>
+                ) : (
+                  phoneGroups.map((g) => (
+                    <section key={g.heading} className="px-3 pt-3">
+                      <h2 className="mb-1.5 px-1 text-ui font-semibold uppercase tracking-[0.06em] text-fg-3">{g.heading}</h2>
+                      <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
+                        {g.rows.map((r) => {
+                          const state = billState(r);
+                          return (
+                            <li key={r.id}>
+                              <Link href={hrefFor(r)} className="flex items-center gap-3 px-3.5 py-3 active:bg-sunken">
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-[15px] font-semibold text-fg">
+                                    {r.client}
+                                    {r.team ? <span className="font-normal text-fg-3"> · {r.team}</span> : null}
+                                  </p>
+                                  <p className="flex min-w-0 items-center gap-1.5 text-body text-fg-2">
+                                    <span className="truncate">
+                                      {shortName(r)} · {fmtDate(r.billDate)}
+                                    </span>
+                                    {twoCompanies ? (
+                                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sunken px-1.5 text-[11.5px] font-semibold tracking-[0.03em] text-fg-2">
+                                        <span aria-hidden className="size-1.5 rounded-full" style={{ backgroundColor: r.color }} />
+                                        {r.initials}
+                                      </span>
+                                    ) : null}
+                                  </p>
+                                </div>
+                                <div className="flex shrink-0 flex-col items-end gap-1">
+                                  <p className={cx("text-[15px] font-semibold tabular-nums", r.status === "cancelled" ? "text-fg-3 line-through" : "text-fg")}>{inr(r.total)}</p>
+                                  <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                                </div>
+                              </Link>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ))
+                )}
+              </div>
             </>
           )}
         </>

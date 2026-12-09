@@ -5,10 +5,10 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { billState } from "@/lib/bill-state";
-import { fmtDateLong, inr, round2, todayISO } from "@/lib/format";
+import { fmtDate, fmtDateLong, inr, round2, todayISO } from "@/lib/format";
 import { isUuid } from "@/lib/result";
-import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
-import { ListSkeleton, PageHeader, StatusBadge } from "@/components/ui";
+import { ArrowLeft, CaretDown, Check, WhatsappLogo } from "@phosphor-icons/react/dist/ssr";
+import { ListSkeleton, PageHeader, StatusBadge, cx } from "@/components/ui";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { loadBillDoc, pictureUrls } from "@/server/bill-doc";
 import { asLayout, convertsTo, planSummary } from "@/lib/bill-document";
@@ -18,6 +18,13 @@ import { BillPayments } from "./bill-payments";
 export const metadata = { title: "Bill | Hotel Admin" };
 
 type Params = Promise<{ id: string }>;
+
+/** WhatsApp link, with India's 91 in front of a 10-digit number. */
+function whatsapp(phone: string, text: string) {
+  const digits = phone.replace(/\D/g, "");
+  const number = digits.length === 10 ? `91${digits}` : digits;
+  return `https://wa.me/${number.length >= 8 ? number : ""}?text=${encodeURIComponent(text)}`;
+}
 
 type Snapshot = {
   company: PaperData["company"];
@@ -161,9 +168,101 @@ async function BillContent({ params }: { params: Params }) {
         .rows.filter((r) => r.state !== "received" && r.amount > 0)
         .map((r) => ({ label: r.label || "Installment", remaining: round2(r.amount - r.received) }));
 
+  // ---- Phone: the next step, where the bill stands, and the instalment to chase ----
+  const today = todayISO();
+  const details = loaded!.doc.details;
+  const stayOver = Boolean(details.checkOut) && today >= details.checkOut;
+  const tail = bill.number?.split("/").pop() ?? "";
+  // The two bills are named apart: each has its own numbers, so both can be 0005.
+  const kindWord = confirmedBooking
+    ? "Booking"
+    : formatLayout === "quotation"
+      ? "Quotation"
+      : formatLayout === "proforma"
+        ? "Proforma"
+        : formatLayout === "gst"
+          ? "GST bill"
+          : "Non-GST bill";
+  const stay = details.checkIn && details.checkOut ? `${fmtDate(details.checkIn)}–${fmtDate(details.checkOut)}` : details.checkIn ? fmtDate(details.checkIn) : "";
+  const meta = [details.bookingRef, details.eventName, stay].map((v) => v.trim()).filter(Boolean).join(" · ");
+  const fullyPaid = outstanding <= 0.004 && (bill.isSale || paid > 0.004);
+  // Quotation → Confirmed → Invoiced → Paid. A bill made straight away, with nothing before it, has only the last two.
+  const stepNames = bill.isSale && !bill.sourceBillId ? ["Invoiced", "Paid"] : [formatLayout === "proforma" ? "Proforma" : "Quotation", "Confirmed", "Invoiced", "Paid"];
+  const at = bill.isSale ? (fullyPaid ? stepNames.length : stepNames.length - 2) : convertedTo ? 2 : paid > 0.004 ? 1 : 0;
+  const showSteps = bill.status === "final" && !revisedBy && !replacedBy;
+  const nextRow = bill.isSale ? undefined : planSummary(loaded!.doc).rows.find((r) => r.state !== "received" && r.amount > 0);
+  const dear = snapshot.client.contact ? snapshot.client.contact.split(" ")[0] : snapshot.client.name;
+  let next: { title: string; sub: string; done: boolean; remind?: string } | null = null;
+  if (bill.status === "final" && !convertedTo) {
+    if (fullyPaid) next = { title: "Fully paid", sub: "Nothing left to collect", done: true };
+    else if (canPay && !bill.isSale && stayOver)
+      next = {
+        title: `Stay ended ${fmtDate(details.checkOut)}`,
+        sub: `Make the invoice; ${inr(outstanding)} is still due`,
+        done: false,
+        remind: whatsapp(phone, `Dear ${dear},\n\nA gentle reminder that ${inr(outstanding)} is still due for your booking ${bill.number}.\n\n${snapshot.company.name}`),
+      };
+    else if (canPay && nextRow) {
+      const left = round2(nextRow.amount - nextRow.received);
+      next = {
+        title: `${nextRow.label || "Next instalment"} ${inr(left)}`,
+        sub: nextRow.dueOn ? `${nextRow.state === "overdue" ? "Was due" : "Due"} ${fmtDateLong(nextRow.dueOn)}` : nextRow.due || "",
+        done: false,
+        remind: whatsapp(
+          phone,
+          `Dear ${dear},\n\nA gentle reminder that the ${nextRow.label || "next instalment"} of ${inr(left)} for your booking ${bill.number} is due${nextRow.dueOn ? ` by ${fmtDateLong(nextRow.dueOn)}` : ""}.\n\n${snapshot.company.name}`,
+        ),
+      };
+    } else if (canPay)
+      next = {
+        title: `${inr(outstanding)} still due`,
+        sub: bill.isSale ? `Billed ${fmtDateLong(bill.billDate)}` : "No payment plan on it",
+        done: false,
+        remind: whatsapp(phone, `Dear ${dear},\n\nA gentle reminder that ${inr(outstanding)} is still due on ${docTitle} ${bill.number} dated ${fmtDateLong(bill.billDate)}.\n\n${snapshot.company.name}`),
+      };
+  }
+  const actionProps = {
+    billId: bill.id,
+    canPay,
+    instalments,
+    canCancel: bill.status === "final",
+    formats: convertFormat ? [convertFormat, ...formats.filter((f) => f.id !== convertFormat.id)] : formats,
+    formatId: bill.formatId,
+    isSale: bill.isSale,
+    // Once money is in, the booking is confirmed: price changes are made when converting to the invoice.
+    canRevise: !bill.isSale && bill.status === "final" && !convertedTo && paid <= 0.004,
+    convert:
+      !bill.isSale && bill.status === "final" && !convertedTo && convertFormat
+        ? { formatId: convertFormat.id, label: convertFormat.layout === "gst" ? "Convert to GST Invoice" : "Convert to Non-GST Invoice" }
+        : null,
+    outstanding,
+    today,
+    phone,
+    message: billMessage,
+    pdfName: `${docTitle} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`,
+    confirmation: formatLayout === "quotation",
+    client: snapshot.client.name,
+    company: snapshot.company.name,
+  };
+
   return (
-    <>
-      <div className="print:hidden">
+    // Positioned, so the phone's "•••" (in the phone actions further down) can sit in the phone's top bar.
+    <div className="relative">
+      {/* Phone: a short top bar, with "•••" placed over its right end. */}
+      <header className="flex items-center gap-1 border-b border-line bg-surface py-1.5 pr-14 pl-1.5 md:hidden print:hidden">
+        <Link href="/bills" aria-label="Back to Bills" className="grid size-11 shrink-0 place-items-center rounded-lg text-fg-2 active:bg-sunken">
+          <ArrowLeft size={20} />
+        </Link>
+        <div className="min-w-0">
+          {/* A heading for screen readers; the page's h1 stays the full bill number (in the computer's header). */}
+          <p role="heading" aria-level={1} className="truncate text-[17px] font-semibold text-fg">
+            {tail ? `${kindWord} ${tail}` : kindWord}
+          </p>
+          <p className="truncate text-ui text-fg-3">{[state.label, bill.number].filter(Boolean).join(" · ")}</p>
+        </div>
+      </header>
+
+      <div className="print:hidden max-md:hidden">
         <PageHeader
           back={
             <Link href="/bills" aria-label="Back to Bills" className="grid size-11 place-items-center rounded-lg text-fg-2 active:bg-sunken">
@@ -172,32 +271,7 @@ async function BillContent({ params }: { params: Params }) {
           }
           title={bill.number ?? "Bill"}
           description={`${snapshot.format.title} for ${snapshot.client.name}, ${fmtDateLong(bill.billDate)}`}
-          actions={
-            <BillActions
-              billId={bill.id}
-              canPay={canPay}
-              instalments={instalments}
-              canCancel={bill.status === "final"}
-              formats={convertFormat ? [convertFormat, ...formats.filter((f) => f.id !== convertFormat.id)] : formats}
-              formatId={bill.formatId}
-              isSale={bill.isSale}
-              // Once money is in, the booking is confirmed: price changes are made when converting to the invoice.
-              canRevise={!bill.isSale && bill.status === "final" && !convertedTo && paid <= 0.004}
-              convert={
-                !bill.isSale && bill.status === "final" && !convertedTo && convertFormat
-                  ? { formatId: convertFormat.id, label: convertFormat.layout === "gst" ? "Convert to GST Invoice" : "Convert to Non-GST Invoice" }
-                  : null
-              }
-              outstanding={outstanding}
-              today={todayISO()}
-              phone={phone}
-              message={billMessage}
-              pdfName={`${docTitle} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`}
-              confirmation={formatLayout === "quotation"}
-              client={snapshot.client.name}
-              company={snapshot.company.name}
-            />
-          }
+          actions={<BillActions {...actionProps} />}
         />
       </div>
 
@@ -208,9 +282,41 @@ async function BillContent({ params }: { params: Params }) {
               All bills
             </Link>
           </p>
-          <dl className="grid grid-cols-2 gap-y-2 text-body tabular-nums max-md:rounded-[12px] max-md:border max-md:border-line max-md:bg-surface max-md:p-3.5 max-md:text-[15px]">
-            <dt className="text-fg-2">Status</dt>
-            <dd className="text-right">
+          {/* Phone: who it is for, and where it stands. */}
+          <div className="md:hidden">
+            <p className="text-[21px] font-semibold leading-tight tracking-tight text-fg">{snapshot.client.name}</p>
+            {meta ? <p className="mt-0.5 text-body text-fg-2">{meta}</p> : null}
+          </div>
+          {showSteps ? (
+            <ol aria-label="Where this booking stands" className="mt-4 flex md:hidden">
+              {stepNames.map((name, i) => {
+                const done = i < at;
+                const now = i === at;
+                return (
+                  <li
+                    key={name}
+                    aria-current={now ? "step" : undefined}
+                    className={cx("relative flex flex-1 flex-col items-center gap-1 text-center text-[11.5px]", now ? "font-semibold text-fg" : done ? "text-fg-2" : "text-fg-3")}
+                  >
+                    {i > 0 ? <span aria-hidden className={cx("absolute top-2 right-1/2 left-[-50%] h-0.5", done || now ? "bg-ok" : "bg-line-strong")} /> : null}
+                    <span
+                      aria-hidden
+                      className={cx(
+                        "relative z-[1] grid size-[18px] place-items-center rounded-full",
+                        done ? "bg-ok text-on-ink" : now ? "border-[5px] border-ink bg-surface" : "border-2 border-line-strong bg-surface",
+                      )}
+                    >
+                      {done ? <Check size={11} weight="bold" /> : null}
+                    </span>
+                    {name}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : null}
+          <dl className="grid grid-cols-2 gap-y-2 text-body tabular-nums max-md:mt-4 max-md:rounded-[12px] max-md:border max-md:border-line max-md:bg-surface max-md:p-3.5 max-md:text-[15px]">
+            <dt className={cx("text-fg-2", showSteps && "max-md:hidden")}>Status</dt>
+            <dd className={cx("text-right", showSteps && "max-md:hidden")}>
               <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
             </dd>
             {revisedBy || replacedBy ? (
@@ -235,22 +341,41 @@ async function BillContent({ params }: { params: Params }) {
               <>
                 <dt className="text-fg-2">Received</dt>
                 <dd className="text-right text-fg">{inr(paid)}</dd>
-                <dt className="border-t border-line pt-2 font-medium text-fg">{bill.isSale ? "Outstanding" : "Balance"}</dt>
-                <dd className="border-t border-line pt-2 text-right font-semibold text-fg">
+                {/* Phone: how much of it is in. */}
+                <dd aria-hidden className="col-span-2 mb-1 h-1.5 overflow-hidden rounded-full bg-sunken md:hidden">
+                  <span className="block h-full rounded-full bg-ok" style={{ width: `${total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0}%` }} />
+                </dd>
+                <dt className="border-t border-line pt-2 font-medium text-fg max-md:flex max-md:items-center">{bill.isSale ? "Outstanding" : "Balance"}</dt>
+                <dd className="border-t border-line pt-2 text-right font-semibold text-fg max-md:text-[22px] max-md:leading-7">
                   {bill.status === "cancelled" ? "Cancelled" : convertedTo ? "On the invoice" : inr(outstanding)}
                 </dd>
               </>
             ) : null}
           </dl>
 
-          <a
-            href={`/api/bills/${bill.id}?as=pdf&inline=1`}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-3 flex h-12 items-center justify-center gap-1.5 rounded-[12px] border border-line bg-surface text-[16px] font-medium text-fg md:hidden"
-          >
-            View the bill
-          </a>
+          {/* Phone: the instalment to chase next (or that it is all paid), then the one next step. */}
+          {next ? (
+            <div className={cx("mt-3 flex items-center gap-3 rounded-[12px] px-3.5 py-3 md:hidden", next.done ? "bg-ok-soft" : "bg-warn-soft")} data-next-step>
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-semibold text-fg">{next.title}</p>
+                {next.sub ? <p className="text-body text-fg-2">{next.sub}</p> : null}
+              </div>
+              {next.remind ? (
+                <a
+                  href={next.remind}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3.5 text-ui font-semibold text-ok"
+                >
+                  <WhatsappLogo size={16} />
+                  Remind
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="mt-3 md:hidden">
+            <BillActions {...actionProps} layout="phone" stayOver={stayOver} />
+          </div>
 
           {bill.isSale || payments.length || canPay ? (
             <BillPayments
@@ -296,13 +421,34 @@ async function BillContent({ params }: { params: Params }) {
             />
           ) : null}
           {bill.isSale ? null : (
-            <p className="mt-4 text-ui text-fg-2">
+            <p className="mt-4 text-ui text-fg-2 max-md:hidden">
               The first payment confirms the booking. After the stay, convert it to an invoice.
             </p>
           )}
 
-          <h2 className="mt-6 text-ui font-medium text-fg-3">History</h2>
-          <ol data-history className="mt-1 divide-y divide-line">
+          {/* Phone: the history folded into one line. */}
+          <details className="group mt-4 rounded-[12px] border border-line bg-surface md:hidden">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-3 text-[15px] font-medium text-fg [&::-webkit-details-marker]:hidden">
+              History
+              <span className="flex items-center gap-1 text-body font-normal text-fg-3">
+                {history.rows.length} {history.rows.length === 1 ? "entry" : "entries"}
+                <CaretDown size={14} className="transition-transform duration-150 group-open:rotate-180" />
+              </span>
+            </summary>
+            <ol className="divide-y divide-line border-t border-line px-3.5">
+              {history.rows.map((h) => (
+                <li key={h.id} className="py-2.5">
+                  <p className="text-body text-fg">
+                    <span className="font-medium">{h.who}</span> {h.action} {h.summary}
+                  </p>
+                  <p className="text-ui text-fg-3 tabular-nums">{h.at}</p>
+                </li>
+              ))}
+            </ol>
+          </details>
+
+          <h2 className="mt-6 text-ui font-medium text-fg-3 max-md:hidden">History</h2>
+          <ol data-history className="mt-1 divide-y divide-line max-md:hidden">
             {history.rows.map((h) => (
               <li key={h.id} className="py-2">
                 <p className="text-body text-fg">
@@ -319,7 +465,7 @@ async function BillContent({ params }: { params: Params }) {
           <BillPaper data={paper} />
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

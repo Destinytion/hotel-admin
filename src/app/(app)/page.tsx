@@ -15,6 +15,7 @@ import {
   Bed,
   Buildings,
   CalendarCheck,
+  CaretDown,
   ChatCircleText,
   CurrencyInr,
   HandCoins,
@@ -76,7 +77,17 @@ type Todo = {
   sub: string;
   action: { label: string; href: string; whatsapp?: boolean; external?: boolean };
   noteId?: string;
+  /** Phone: the client or team, in bold. */
+  who: string;
+  /** Phone: what is due, in a few words. */
+  what: string;
+  /** Phone: how late, in red. */
+  late?: string;
+  /** Phone: a shorter button label. */
+  short?: string;
 };
+
+const late = (days: number) => `${days} day${days === 1 ? "" : "s"} late`;
 
 async function HomeContent() {
   const me = await requireUser();
@@ -301,6 +312,9 @@ async function HomeContent() {
       </>
     ),
     sub: `Booking ${b.number}`,
+    who: b.team || b.client,
+    what: `${r.label} ${inr(left)}${r.state === "overdue" ? "" : ` · due ${daysBetween(today, r.dueOn) === 0 ? "today" : arrivalWords(today, r.dueOn).replace(/^on /, "")}`}`,
+    late: r.state === "overdue" ? late(daysBetween(r.dueOn, today)) : undefined,
     action: {
       label: "Remind",
       whatsapp: true,
@@ -323,6 +337,9 @@ async function HomeContent() {
         </>
       ),
       sub: [g.hotel, g.members ? `${g.members} people` : ""].filter(Boolean).join(" · ") || "Arrival",
+      who: g.name,
+      what: `${inr(g.due)} due · arrives ${arrivalWords(today, g.check_in)}`,
+      short: "Remind",
       action: {
         label: "Ask for balance",
         whatsapp: true,
@@ -343,6 +360,9 @@ async function HomeContent() {
       </>
     ),
     sub: `${b.number}, billed ${b.age} days ago`,
+    who: b.client,
+    what: `${inr(b.due)} due${b.age > 30 ? "" : ` · billed ${b.age} days ago`}`,
+    late: b.age > 30 ? `billed ${b.age} days ago` : undefined,
     action: {
       label: "Remind",
       whatsapp: true,
@@ -370,6 +390,9 @@ async function HomeContent() {
         f.follow_up_on < today
           ? `Was due ${f.follow_up_on.slice(0, 4) === today.slice(0, 4) ? fmtDate(f.follow_up_on) : fmtDateLong(f.follow_up_on)}`
           : "Due today",
+      who: f.client,
+      what: f.body,
+      late: f.follow_up_on < today ? `was due ${fmtDate(f.follow_up_on)}` : undefined,
       action: f.phone ? { label: "Call", href: `tel:${f.phone.replace(/[^\d+]/g, "")}` } : { label: "Open client", href: "/clients" },
       noteId: f.id,
     });
@@ -384,6 +407,8 @@ async function HomeContent() {
         </>
       ),
       sub: `${q.client} · ${inr(q.total)}`,
+      who: q.client,
+      what: `Quotation ${inr(q.total)} · no reply ${q.age} days`,
       action: {
         label: "Follow up",
         whatsapp: true,
@@ -406,6 +431,8 @@ async function HomeContent() {
         </>
       ),
       sub: `${r.room}, unsold`,
+      who: r.hotel,
+      what: `${r.unsold} room nights go back ${fmtDate(r.release_date)}`,
       action: { label: "Open rooms", href: "/inventory" },
     });
   }
@@ -422,6 +449,8 @@ async function HomeContent() {
       sub: [d.team, d.total > 0 ? inr(d.total) : "", d.age <= 0 ? "Started today" : d.age === 1 ? "Last changed yesterday" : `Last changed ${d.age} days ago`]
         .filter(Boolean)
         .join(" · "),
+      who: d.client,
+      what: `${d.format} not sent`,
       action: { label: "Continue", href: `/bill-generator?bill=${d.id}` },
     });
   }
@@ -446,6 +475,49 @@ async function HomeContent() {
     return { date, groups: groups.filter((g) => g.check_in === date) };
   });
   const collectedShare = m.billed > 0 ? Math.min(100, Math.round((m.collected / m.billed) * 100)) : null;
+  // Phone: drafts are under "Waiting on clients", not among what needs doing.
+  const phoneTodos = todos.filter((t) => t.kind !== "unsent");
+  const month = new Intl.DateTimeFormat("en-IN", { month: "short", timeZone: "Asia/Kolkata" }).format(new Date());
+  const oldestQuote = waiting.reduce((most, q) => Math.max(most, q.age), 0);
+  const pill = "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 text-ui font-semibold active:bg-sunken";
+  const phoneTodo = (t: Todo) => (
+    <div key={t.key} className="flex items-center gap-3 border-t border-line px-3 py-2.5">
+      <span className={cx("grid size-9 shrink-0 place-items-center rounded-[10px]", KINDS[t.kind].tile)} aria-hidden>
+        {KINDS[t.kind].icon}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[15px] font-semibold text-fg">{t.who}</p>
+        <p className="line-clamp-2 text-body text-fg-2">
+          {t.what}
+          {t.late ? (
+            <>
+              {" · "}
+              <span className="font-semibold text-bad">{t.late}</span>
+            </>
+          ) : null}
+        </p>
+      </div>
+      {t.action.external ? (
+        <a href={t.action.href} target="_blank" rel="noreferrer" className={cx(pill, t.action.whatsapp ? "text-ok" : "text-fg")}>
+          {t.action.whatsapp ? <WhatsappLogo size={15} /> : null}
+          {t.short ?? t.action.label}
+        </a>
+      ) : t.action.href.startsWith("tel:") ? (
+        <a href={t.action.href} className={cx(pill, "text-fg")}>
+          <Phone size={15} />
+          {t.short ?? t.action.label}
+        </a>
+      ) : (
+        <Link href={t.action.href} className={cx(pill, "text-fg")}>
+          {t.short ?? t.action.label}
+        </Link>
+      )}
+      {t.noteId ? <FollowUpDone noteId={t.noteId} /> : null}
+    </div>
+  );
+  const phoneCard = "overflow-hidden rounded-[14px] border border-line bg-surface [&>*:first-child]:border-t-0";
+  const phoneHead = "mb-1.5 flex items-baseline justify-between px-0.5";
+  const summaryRow = "flex cursor-pointer list-none items-center gap-3 px-3 py-3 active:bg-sunken [&::-webkit-details-marker]:hidden";
   const firstName = (me.name || "").split(" ")[0];
 
   return (
@@ -460,7 +532,7 @@ async function HomeContent() {
             {greeting}
             {firstName ? `, ${firstName}` : ""}
           </h1>
-          <p className="text-body text-fg-2">{summary.charAt(0).toUpperCase() + summary.slice(1)}{summary.endsWith(".") ? "" : "."}</p>
+          <p className="text-body text-fg-2 max-md:hidden">{summary.charAt(0).toUpperCase() + summary.slice(1)}{summary.endsWith(".") ? "" : "."}</p>
         </div>
         <div className="flex gap-2 max-md:hidden">
           <Link
@@ -482,7 +554,7 @@ async function HomeContent() {
       <div className={cx("grid gap-3", hotelsShown ? "md:grid-cols-3" : "grid-cols-2 max-md:[&>a]:p-3.5")}>
         <Link href="/bills" className={cx(card, "transition-colors duration-150 hover:bg-sunken")}>
           <span className="flex items-center gap-2 text-ui font-medium text-fg-2">
-            <span className="grid size-7 place-items-center rounded-full bg-warn-soft text-warn" aria-hidden>
+            <span className="grid size-7 place-items-center rounded-full bg-warn-soft text-warn max-md:hidden" aria-hidden>
               <HandCoins size={16} />
             </span>
             <span>
@@ -490,7 +562,10 @@ async function HomeContent() {
             </span>
           </span>
           <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums max-md:mt-2 max-md:text-[21px] max-md:leading-[28px]">{inr(m.to_collect)}</span>
-          <span className="block text-ui text-fg-3">
+          <span className="block text-ui text-fg-3 md:hidden">
+            {m.owing + m.booked ? `from ${m.owing + m.booked} booking${m.owing + m.booked > 1 ? "s" : ""}` : "Nobody owes you anything"}
+          </span>
+          <span className="block text-ui text-fg-3 max-md:hidden">
             {m.owing || m.booked
               ? `from ${[
                   m.owing ? `${m.owing} bill${m.owing > 1 ? "s" : ""}` : "",
@@ -504,10 +579,13 @@ async function HomeContent() {
         </Link>
         <Link href="/payments" className={cx(card, "transition-colors duration-150 hover:bg-sunken")}>
           <span className="flex items-center gap-2 text-ui font-medium text-fg-2">
-            <span className="grid size-7 place-items-center rounded-full bg-ok-soft text-ok" aria-hidden>
+            <span className="grid size-7 place-items-center rounded-full bg-ok-soft text-ok max-md:hidden" aria-hidden>
               <CurrencyInr size={16} />
             </span>
-            Collected this month
+            <span>
+              Collected<span className="max-md:hidden"> this month</span>
+              <span className="md:hidden"> in {month}</span>
+            </span>
           </span>
           <span className="mt-3 block text-[32px] font-semibold leading-[38px] tracking-tight text-fg tabular-nums max-md:mt-2 max-md:text-[21px] max-md:leading-[28px]">{inr(m.collected)}</span>
           {collectedShare !== null ? (
@@ -516,7 +594,7 @@ async function HomeContent() {
                 <span className="block h-full rounded-full bg-ok" style={{ width: `${collectedShare}%` }} />
               </span>
               <span className="mt-1 block text-ui text-fg-3">
-                {collectedShare}% of {inr(m.billed)} billed this month
+                {collectedShare}% of {inr(m.billed)} billed<span className="max-md:hidden"> this month</span>
               </span>
             </>
           ) : (
@@ -539,8 +617,122 @@ async function HomeContent() {
         ) : null}
       </div>
 
+      {/* ---------- Phone ---------- */}
+      <section className="md:hidden" data-needs-you>
+        <div className={phoneHead}>
+          <h2 className="text-[15px] font-semibold text-fg">Needs you today</h2>
+          {phoneTodos.length ? <span className="text-ui text-fg-3">{phoneTodos.length}</span> : null}
+        </div>
+        {phoneTodos.length === 0 ? (
+          <p className="rounded-[14px] border border-line bg-surface px-4 py-5 text-center text-body text-fg-2">All caught up. Nothing needs you right now.</p>
+        ) : (
+          <div className={phoneCard}>
+            {phoneTodos.slice(0, 3).map(phoneTodo)}
+            {phoneTodos.length > 3 ? (
+              <details className="group border-t border-line">
+                <summary className="flex h-11 cursor-pointer list-none items-center justify-center text-body font-semibold text-accent group-open:hidden [&::-webkit-details-marker]:hidden">
+                  See all {phoneTodos.length}
+                </summary>
+                {phoneTodos.slice(3).map(phoneTodo)}
+              </details>
+            ) : null}
+          </div>
+        )}
+      </section>
+
+      {groups.length ? (
+        <section className="md:hidden">
+          <div className={phoneHead}>
+            <h2 className="text-[15px] font-semibold text-fg">Arriving this week</h2>
+          </div>
+          <div className={phoneCard}>
+            {groups.map((g) => (
+              <Link key={g.id} href={`/bills/${g.id}`} className="flex items-center gap-3 border-t border-line px-3 py-2.5 active:bg-sunken">
+                <span className="w-10 shrink-0 text-center">
+                  <span className="block text-[11px] font-semibold uppercase text-fg-3">{g.check_in === today ? "Today" : dayName(g.check_in)}</span>
+                  <span className="block text-[18px] font-semibold leading-tight text-fg tabular-nums">{Number(g.check_in.slice(8))}</span>
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-semibold text-fg">{g.name}</span>
+                  <span className="block truncate text-body text-fg-2">{[g.members ? `${g.members} people` : "", g.hotel].filter(Boolean).join(" · ") || "Arriving"}</span>
+                </span>
+                {g.due > 0.004 ? (
+                  <span className="shrink-0 text-right text-warn tabular-nums">
+                    <span className="block text-body font-semibold">{inr(g.due)}</span>
+                    <span className="block text-ui">due</span>
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-body font-semibold text-ok">Paid</span>
+                )}
+              </Link>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {waiting.length || drafts.rows.length ? (
+        <section className="md:hidden">
+          <div className={phoneHead}>
+            <h2 className="text-[15px] font-semibold text-fg">Waiting on clients</h2>
+          </div>
+          <div className={phoneCard}>
+            {waiting.length ? (
+              <details className="group border-t border-line">
+                <summary className={summaryRow}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold text-fg">
+                      {waiting.length} quotation{waiting.length > 1 ? "s" : ""}
+                    </span>
+                    <span className="block text-body text-fg-2">
+                      {inr(waitingTotal)}, oldest {oldestQuote === 1 ? "1 day" : `${oldestQuote} days`}
+                    </span>
+                  </span>
+                  <CaretDown size={16} className="shrink-0 text-fg-3 transition-transform duration-150 group-open:rotate-180" />
+                </summary>
+                {[...waiting]
+                  .sort((a, b) => b.age - a.age)
+                  .map((q) => (
+                    <Link key={q.id} href={`/bills/${q.id}`} className="flex items-center gap-3 border-t border-line py-2.5 pr-3 pl-6 active:bg-sunken">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-body font-medium text-fg">{q.client}</span>
+                        <span className="block truncate text-ui text-fg-3">{[q.event, inr(q.total)].filter(Boolean).join(" · ")}</span>
+                      </span>
+                      <span className={cx("shrink-0 text-ui tabular-nums", q.age > 7 ? "font-semibold text-bad" : "text-fg-3")}>
+                        {q.age === 0 ? "today" : q.age === 1 ? "1 day" : `${q.age} days`}
+                      </span>
+                    </Link>
+                  ))}
+              </details>
+            ) : null}
+            {drafts.rows.length ? (
+              <details className="group border-t border-line">
+                <summary className={summaryRow}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold text-fg">
+                      {drafts.rows.length} draft{drafts.rows.length > 1 ? "s" : ""} not sent
+                    </span>
+                    <span className="block truncate text-body text-fg-2">{[...new Set(drafts.rows.map((d) => d.client))].join(", ")}</span>
+                  </span>
+                  <CaretDown size={16} className="shrink-0 text-fg-3 transition-transform duration-150 group-open:rotate-180" />
+                </summary>
+                {drafts.rows.map((d) => (
+                  <Link key={d.id} href={`/bill-generator?bill=${d.id}`} className="flex items-center gap-3 border-t border-line py-2.5 pr-3 pl-6 active:bg-sunken">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-body font-medium text-fg">{d.client}</span>
+                      <span className="block truncate text-ui text-fg-3">{[d.format, d.team, d.total > 0 ? inr(d.total) : ""].filter(Boolean).join(" · ")}</span>
+                    </span>
+                    <span className="shrink-0 text-ui font-semibold text-accent">Continue</span>
+                  </Link>
+                ))}
+              </details>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {/* ---------- Wider screens ---------- */}
       {/* This week's arrivals */}
-      <section className={card}>
+      <section className={cx(card, "max-md:hidden")}>
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-body font-semibold text-fg">Arriving this week</h2>
           <p className="flex items-center gap-1.5 text-ui text-fg-3">
@@ -574,7 +766,7 @@ async function HomeContent() {
         </div>
       </section>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="grid gap-5 max-md:hidden lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         {/* Today */}
         <section className={card}>
           <h2 className="mb-1 text-body font-semibold text-fg">Today</h2>

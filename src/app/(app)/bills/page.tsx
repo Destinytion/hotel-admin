@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
+import { todayISO } from "@/lib/format";
 import { ListSkeleton, PageHeader } from "@/components/ui";
 import { invoicedFrom } from "@/server/availability";
 import { BillsClient, type BillRow } from "./bills-client";
@@ -23,6 +24,7 @@ async function BillsContent() {
     paid: number;
     received: number;
     title: string;
+    layout: string;
     client_id: string;
     client: string;
     team: string;
@@ -41,7 +43,7 @@ async function BillsContent() {
       coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid,
       -- Money taken on a quotation or proforma itself, before there is an invoice.
       coalesce((select sum(q.amount) from payments q where q.for_bill_id = b.id and q.status = 'active'), 0)::float8 as received,
-      f.title, c.id as client_id, c.name as client, co.name as company, co.initials, co.color,
+      f.title, f.layout, c.id as client_id, c.name as client, co.name as company, co.initials, co.color,
       -- The team (one client, say a college, can send several) and the event, to search and group by.
       btrim(coalesce(b.data->'details'->>'bookingRef', '')) as team,
       btrim(coalesce(b.data->'details'->>'eventName', '')) as event,
@@ -68,6 +70,7 @@ async function BillsContent() {
     paid: r.paid,
     received: r.received,
     title: r.title,
+    layout: r.layout,
     clientId: r.client_id,
     client: r.client,
     team: r.team,
@@ -78,7 +81,7 @@ async function BillsContent() {
     madeBy: r.made_by,
   }));
 
-  return <BillsClient rows={rows} />;
+  return <BillsClient rows={rows} today={todayISO()} />;
 }
 
 export default function BillsPage() {

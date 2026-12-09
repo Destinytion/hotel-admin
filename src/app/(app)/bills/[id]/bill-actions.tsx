@@ -7,7 +7,7 @@ import { Button, ErrorText, Field, Input, Select, cx } from "@/components/ui";
 import { Menu, menuItem } from "@/components/menu";
 import { SidePanel } from "@/components/side-panel";
 import { ShareFile, receiptMessage, whatsappUrl } from "@/components/share";
-import { DownloadSimple, FileDoc, Printer, ShareNetwork, WhatsappLogo } from "@phosphor-icons/react";
+import { DownloadSimple, Eye, FileDoc, Printer, ShareNetwork, WhatsappLogo } from "@phosphor-icons/react";
 import { inr } from "@/lib/format";
 import { cancelBill, copyToDraft, recordPayment, reviseDocument } from "../actions";
 
@@ -31,7 +31,17 @@ export function BillActions({
   confirmation,
   client,
   company,
+  layout = "header",
+  stayOver = false,
 }: {
+  /*
+    "header": the buttons in the page's header, on a computer. "phone": one
+    dark button for the next step, Send and View PDF under it, and the rest
+    in a "•••" list placed in the phone's top bar (positioned from the page).
+  */
+  layout?: "header" | "phone";
+  /** The stay is over: on a phone, converting to the invoice becomes the next step. */
+  stayOver?: boolean;
   billId: string;
   /** A quotation: once paid on, the same document goes to the client as their booking confirmation. */
   confirmation: boolean;
@@ -89,6 +99,14 @@ export function BillActions({
     setPaying(false);
     setSaved(null);
   }
+  function openPayment() {
+    setError("");
+    setSaved(null);
+    // On a quotation, the next instalment and its amount; otherwise what is outstanding.
+    setInstalment(instalments[0]?.label ?? "");
+    setAmount(String(instalments[0]?.remaining ?? outstanding));
+    setPaying(true);
+  }
 
   async function cancel() {
     setPending(true);
@@ -123,6 +141,109 @@ export function BillActions({
     router.push(`/bill-generator?bill=${result.data.id}`);
   }
 
+  // The payment panel, then what to do with the receipt. The same in either layout.
+  const panels =
+paying && saved ? (
+    <SidePanel
+      title="Payment saved"
+      subtitle={`Receipt ${saved.receiptNumber}`}
+      onClose={closePayment}
+      footer={
+        <Button variant="primary" onClick={closePayment}>
+          Done
+        </Button>
+      }
+    >
+      <div data-payment-saved className="flex flex-col gap-3 p-4 md:p-5">
+        <p className="text-body text-fg">
+          {inr(saved.amount)} received.{confirmation ? " Booking confirmed." : ""}
+        </p>
+        {confirmation ? (
+          <ShareFile
+            url={`/api/bills/${billId}?as=pdf`}
+            filename={pdfName}
+            phone={phone}
+            text={message}
+            label="Send confirmation"
+            className="w-full"
+          />
+        ) : null}
+        <ShareFile
+          url={`/api/receipts/${saved.id}`}
+          filename={`Receipt ${saved.receiptNumber.replace(/\//g, "-")}.pdf`}
+          phone={phone}
+          text={receiptMessage({ client, company }, saved)}
+          label="Send receipt"
+          className="w-full"
+        />
+      </div>
+    </SidePanel>
+  ) : paying ? (
+    <SidePanel
+      title="Record payment"
+      subtitle={`${inr(outstanding)} outstanding`}
+      onClose={closePayment}
+      footer={
+        <>
+          <Button onClick={closePayment}>Cancel</Button>
+          <Button variant="primary" type="submit" form="payment-form" disabled={pending}>
+            {pending ? "Saving" : "Save payment"}
+          </Button>
+        </>
+      }
+    >
+      <form id="payment-form" onSubmit={pay} className="flex flex-col gap-4 p-4 md:p-5">
+        {instalments.length ? (
+          <Field label="Which instalment" htmlFor="pay-instalment">
+            <Select
+              id="pay-instalment"
+              value={instalment}
+              onChange={(e) => {
+                setInstalment(e.target.value);
+                const picked = instalments.find((i) => i.label === e.target.value);
+                if (picked) setAmount(String(picked.remaining));
+              }}
+            >
+              {instalments.map((i) => (
+                <option key={i.label} value={i.label}>
+                  {i.label}, {inr(i.remaining)}
+                </option>
+              ))}
+              <option value="Payment">Other amount</option>
+            </Select>
+          </Field>
+        ) : null}
+        <Field label="Amount received" htmlFor="pay-amount">
+          <Input
+            id="pay-amount"
+            type="number"
+            min={0}
+            step="0.01"
+            inputMode="decimal"
+            value={amount}
+            autoFocus
+            onChange={(e) => setAmount(e.target.value)}
+            className="tabular-nums"
+          />
+        </Field>
+        <Field label="How it was paid" htmlFor="pay-mode">
+          <Select id="pay-mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+            {MODES.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Date received" htmlFor="pay-date">
+          <DateInput id="pay-date" clearLabel="Clear date received" max={today} value={paidOn} onValueChange={(value) => setPaidOn(value)} />
+        </Field>
+        <Field label="Reference" htmlFor="pay-ref" hint="Optional. UTR, cheque number or similar.">
+          <Input id="pay-ref" value={reference} onChange={(e) => setReference(e.target.value)} />
+        </Field>
+        <ErrorText>{error}</ErrorText>
+      </form>
+    </SidePanel>
+  ) : null;
+
   if (confirmCancel) {
     return (
       <>
@@ -135,6 +256,92 @@ export function BillActions({
         <Button variant="primary" onClick={cancel} disabled={pending}>
           {pending ? "Saving" : isSale ? "Yes, cancel it" : "Yes, declined"}
         </Button>
+      </>
+    );
+  }
+
+  if (layout === "phone") {
+    // The one next step is the dark button: converting after the stay (or once nothing is left to pay), else recording a payment, else sending it.
+    const main = convert && (stayOver || !canPay) ? "convert" : canPay ? "pay" : "send";
+    const pdf = `/api/bills/${billId}?as=pdf`;
+    const big = "h-12 w-full rounded-[12px] text-[16px]";
+    return (
+      <>
+        {/* Placed by the page in its top bar. */}
+        <div data-phone-more className="absolute top-1.5 right-1.5">
+          <Menu label="More actions" compact>
+            {canPay && main !== "pay" ? (
+              <button type="button" role="menuitem" onClick={openPayment} className={menuItem}>
+                Record payment
+              </button>
+            ) : null}
+            {convert && main !== "convert" ? (
+              <button type="button" role="menuitem" onClick={() => copy(convert.formatId)} disabled={pending} className={menuItem}>
+                {convert.label}
+              </button>
+            ) : null}
+            {canRevise ? (
+              <button type="button" role="menuitem" onClick={revise} disabled={pending} className={menuItem}>
+                Revise
+              </button>
+            ) : null}
+            {formats.map((f) => (
+              <button key={f.id} type="button" role="menuitem" onClick={() => copy(f.id)} disabled={pending} className={menuItem}>
+                {f.id === formatId ? "Copy to new draft" : `Make ${f.name} from this`}
+              </button>
+            ))}
+            <a href={whatsappUrl(phone, message)} target="_blank" rel="noreferrer" role="menuitem" className={menuItem}>
+              <WhatsappLogo size={16} />
+              WhatsApp message only
+            </a>
+            <a href={pdf} download role="menuitem" className={menuItem}>
+              <DownloadSimple size={16} />
+              Download PDF
+            </a>
+            <a href={`/api/bills/${billId}?as=docx`} download role="menuitem" className={menuItem}>
+              <FileDoc size={16} />
+              Download Word
+            </a>
+            {canCancel ? (
+              <button type="button" role="menuitem" onClick={() => setConfirmCancel(true)} disabled={pending} className={cx(menuItem, "text-bad!")}>
+                {isSale ? "Cancel bill" : "Mark as declined"}
+              </button>
+            ) : null}
+          </Menu>
+        </div>
+        <ErrorText>{paying ? "" : error}</ErrorText>
+        <div className="flex flex-col gap-2">
+          {main === "pay" ? (
+            <Button variant="primary" data-phone-main onClick={openPayment} className={big}>
+              Record payment
+            </Button>
+          ) : main === "convert" && convert ? (
+            <Button variant="primary" data-phone-main onClick={() => copy(convert.formatId)} disabled={pending} className={big}>
+              {pending ? "Opening" : "Convert to invoice"}
+            </Button>
+          ) : null}
+          <div className={main === "send" ? "flex flex-col gap-2" : "grid grid-cols-2 gap-2"}>
+            <ShareFile
+              url={pdf}
+              filename={pdfName}
+              phone={phone}
+              text={message}
+              label="Send"
+              // When nothing is left to do but send it, Send is the dark button.
+              className={cx("h-12 justify-center rounded-[12px] text-[16px]", main === "send" && "border-ink! bg-ink! text-on-ink!")}
+            />
+            <a
+              href={`${pdf}&inline=1`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-12 items-center justify-center gap-1.5 rounded-[12px] border border-line bg-surface text-[16px] font-medium text-fg active:bg-sunken"
+            >
+              <Eye size={18} />
+              View PDF
+            </a>
+          </div>
+        </div>
+        {panels}
       </>
     );
   }
@@ -213,119 +420,13 @@ export function BillActions({
           variant="primary"
           data-phone-wide
           className="max-md:order-first max-md:h-12 max-md:basis-full max-md:text-[16px]"
-          onClick={() => {
-            setError("");
-            setSaved(null);
-            // On a quotation, the next instalment and its amount; otherwise what is outstanding.
-            setInstalment(instalments[0]?.label ?? "");
-            setAmount(String(instalments[0]?.remaining ?? outstanding));
-            setPaying(true);
-          }}
+          onClick={openPayment}
         >
           Record payment
         </Button>
       ) : null}
 
-      {paying && saved ? (
-        <SidePanel
-          title="Payment saved"
-          subtitle={`Receipt ${saved.receiptNumber}`}
-          onClose={closePayment}
-          footer={
-            <Button variant="primary" onClick={closePayment}>
-              Done
-            </Button>
-          }
-        >
-          <div data-payment-saved className="flex flex-col gap-3 p-4 md:p-5">
-            <p className="text-body text-fg">
-              {inr(saved.amount)} received.{confirmation ? " Booking confirmed." : ""}
-            </p>
-            {confirmation ? (
-              <ShareFile
-                url={`/api/bills/${billId}?as=pdf`}
-                filename={pdfName}
-                phone={phone}
-                text={message}
-                label="Send confirmation"
-                className="w-full"
-              />
-            ) : null}
-            <ShareFile
-              url={`/api/receipts/${saved.id}`}
-              filename={`Receipt ${saved.receiptNumber.replace(/\//g, "-")}.pdf`}
-              phone={phone}
-              text={receiptMessage({ client, company }, saved)}
-              label="Send receipt"
-              className="w-full"
-            />
-          </div>
-        </SidePanel>
-      ) : paying ? (
-        <SidePanel
-          title="Record payment"
-          subtitle={`${inr(outstanding)} outstanding`}
-          onClose={closePayment}
-          footer={
-            <>
-              <Button onClick={closePayment}>Cancel</Button>
-              <Button variant="primary" type="submit" form="payment-form" disabled={pending}>
-                {pending ? "Saving" : "Save payment"}
-              </Button>
-            </>
-          }
-        >
-          <form id="payment-form" onSubmit={pay} className="flex flex-col gap-4 p-4 md:p-5">
-            {instalments.length ? (
-              <Field label="Which instalment" htmlFor="pay-instalment">
-                <Select
-                  id="pay-instalment"
-                  value={instalment}
-                  onChange={(e) => {
-                    setInstalment(e.target.value);
-                    const picked = instalments.find((i) => i.label === e.target.value);
-                    if (picked) setAmount(String(picked.remaining));
-                  }}
-                >
-                  {instalments.map((i) => (
-                    <option key={i.label} value={i.label}>
-                      {i.label}, {inr(i.remaining)}
-                    </option>
-                  ))}
-                  <option value="Payment">Other amount</option>
-                </Select>
-              </Field>
-            ) : null}
-            <Field label="Amount received" htmlFor="pay-amount">
-              <Input
-                id="pay-amount"
-                type="number"
-                min={0}
-                step="0.01"
-                inputMode="decimal"
-                value={amount}
-                autoFocus
-                onChange={(e) => setAmount(e.target.value)}
-                className="tabular-nums"
-              />
-            </Field>
-            <Field label="How it was paid" htmlFor="pay-mode">
-              <Select id="pay-mode" value={mode} onChange={(e) => setMode(e.target.value)}>
-                {MODES.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Date received" htmlFor="pay-date">
-              <DateInput id="pay-date" clearLabel="Clear date received" max={today} value={paidOn} onValueChange={(value) => setPaidOn(value)} />
-            </Field>
-            <Field label="Reference" htmlFor="pay-ref" hint="Optional. UTR, cheque number or similar.">
-              <Input id="pay-ref" value={reference} onChange={(e) => setReference(e.target.value)} />
-            </Field>
-            <ErrorText>{error}</ErrorText>
-          </form>
-        </SidePanel>
-      ) : null}
+      {panels}
     </>
   );
 }
