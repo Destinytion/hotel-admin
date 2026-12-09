@@ -9,7 +9,7 @@ import { planStatus, readSchedule } from "@/lib/bill-document";
 import { invoicedFrom, nights } from "@/server/availability";
 import { inventoryScreen } from "@/lib/features";
 import { roomCosts } from "@/server/payables";
-import { SearchButton } from "@/components/command-palette";
+import { SearchIconButton } from "@/components/command-palette";
 import {
   ArrowRight,
   Bed,
@@ -451,8 +451,10 @@ async function HomeContent() {
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-8">
       {/* Greeting */}
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+      <header className="relative flex flex-wrap items-end justify-between gap-3">
+        {/* Phone: search is a round button beside the greeting; a computer has it in the sidebar. */}
+        <SearchIconButton className="absolute top-0 right-0 md:hidden" />
+        <div className="max-md:pr-14">
           <p className="text-ui font-medium uppercase tracking-[0.08em] text-fg-3">{dateLine}</p>
           <h1 className="text-[30px] font-semibold leading-[38px] tracking-tight text-fg">
             {greeting}
@@ -662,10 +664,6 @@ async function HomeContent() {
 export default function HomePage() {
   return (
     <div className="min-h-dvh bg-canvas">
-      {/* On a phone there is no sidebar, so Search sits at the top of Home. */}
-      <div className="px-4 pt-3 md:hidden">
-        <SearchButton className="h-11" />
-      </div>
       <Suspense fallback={<ListSkeleton rows={6} />}>
         <HomeContent />
       </Suspense>
