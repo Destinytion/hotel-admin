@@ -121,7 +121,9 @@ try {
   await me.click("Add room");
   record("a room tapped but not typed does not stop the draft saving itself", (await saved()) && (await me.eval("location.search.includes('bill=')")), await state());
   await me.clickSel("[data-submit]");
-  record("Submit still asks for the room's name", await me.waitFor("document.body.innerText.includes('type the room and hotel')", 5000));
+  // The room type is optional, so Submit goes straight to the question before creating it.
+  record("Submit does not ask for a room type", await me.waitFor("document.querySelector('[data-create]')", 5000));
+  await me.click("Back");
   await me.clickSel("[data-start-fresh]");
   await me.clickSel("[data-start-fresh-yes]");
   await me.waitFor("!location.search.includes('bill=') && document.getElementById('client')?.value === ''");

@@ -204,7 +204,8 @@ try {
   section("A bill made only of services and a typed room");
   await newBill();
   const buttons = await ev("[...document.querySelectorAll('section[aria-labelledby=lines-heading] > div:last-child button')].map((b) => b.textContent.trim())");
-  record("Add item is the first choice, before any room", buttons[0] === "Add item" && buttons.includes("Add room") && buttons.includes("Other room"), buttons.join(" | "));
+  // Rooms are billed most, so Add room comes first (the user's request, 2026-12-09).
+  record("Add room is the first choice, then Other room and Add item", buttons[0] === "Add room" && buttons.includes("Other room") && buttons.includes("Add item"), buttons.join(" | "));
 
   await click("Add item");
   await waitFor("document.getElementById('line-1-service')");
@@ -283,7 +284,9 @@ try {
   await setValue("#line-1-rate", 1000);
   await ev(PICK_CITY);
   await click("Submit");
-  record("a typed room with no name is refused", await sees("Item 1: type the room and hotel."), await alertText());
+  // The room type is optional: a room with none prints as "Room".
+  record("a typed room with no room type is accepted", await waitFor("document.querySelector('[data-create]')"), await alertText());
+  await click("Back");
   await click("Add item");
   await waitFor("document.getElementById('line-2-desc')");
   await setValue("#line-1-desc", "Suite, Hill Resort");

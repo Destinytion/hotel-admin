@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import { ErrorNote } from "@/components/error-note";
 
 // latin-ext carries the rupee sign.
 const inter = Inter({
@@ -36,7 +37,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* Applies the saved theme before the first paint. */}
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body className="font-sans">{children}</body>
+      <body className="font-sans">
+        {children}
+        {/* A mistake shown below the part on screen is also noted near the bottom, on every page. */}
+        <ErrorNote />
+      </body>
     </html>
   );
 }

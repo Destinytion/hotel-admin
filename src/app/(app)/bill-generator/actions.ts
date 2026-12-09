@@ -178,7 +178,8 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         // A room from inventory is named by the inventory; what was typed for it is its sharing and meals, on the next line.
         const typed = text(line.description, 500);
         const fromStock = roomLabel.get(line.roomTypeId);
-        const label = line.manual ? typed : fromStock && [fromStock, typed].filter(Boolean).join("\n");
+        // A room typed by hand needs no type: it prints as "Room".
+        const label = line.manual ? typed || "Room" : fromStock && [fromStock, typed].filter(Boolean).join("\n");
         const stayNights = Number(line.nights);
         if (!label) {
           throw new UserError(line.manual ? `${where}: type the room and hotel.` : `${where}: pick a room.`);

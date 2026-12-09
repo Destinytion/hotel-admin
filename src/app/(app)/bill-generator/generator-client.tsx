@@ -89,9 +89,12 @@ type Line = {
 };
 
 /** A line's description as saved and printed: its name, then for a room the sharing and meals on the next line. */
+/** What a room typed by hand prints as when no room type is typed: the room type is optional. */
+const ROOM_WITHOUT_TYPE = "Room";
+
 const savedDescription = (l: Pick<Line, "kind" | "manual" | "description" | "extra">, roomLabel = "") => {
   if (l.kind !== "room") return l.description;
-  const name = l.manual ? l.description : roomLabel;
+  const name = l.manual ? l.description.trim() || ROOM_WITHOUT_TYPE : roomLabel;
   return [name, l.extra.trim()].filter(Boolean).join("\n");
 };
 
@@ -477,10 +480,9 @@ function GeneratorForm({
   // Someone else saved this same draft after it was opened here.
   const stale = Boolean(draft && billId === draft.id && !pending && (version === undefined || draft.version > version));
 
-  /** A charge that is not filled in enough to save: no room or item named yet, or no number or nights. */
+  /** A charge that is not filled in enough to save: no item named yet, no room picked from inventory, or no number or nights. */
   const unfinished = (l: Line) =>
     (l.kind === "room" && !l.manual && !l.roomTypeId) ||
-    (l.kind === "room" && l.manual && !l.description.trim()) ||
     (l.kind !== "room" && !l.description.trim()) ||
     !(l.quantity > 0) ||
     !(l.nights >= 1);
@@ -540,7 +542,6 @@ function GeneratorForm({
       const where = `Item ${i + 1}`;
       const box = `line-${l.id}`;
       if (l.kind === "room" && !l.manual && !l.roomTypeId) return { message: `${where}: pick a room.`, field: `${box}-room` };
-      if (l.kind === "room" && l.manual && !l.description.trim()) return { message: `${where}: type the room and hotel.`, field: `${box}-desc` };
       if (l.kind !== "room" && !l.description.trim()) return { message: `${where}: describe what this item is.`, field: `${box}-desc` };
       if (!(l.quantity > 0)) {
         return { message: `${where}: enter ${l.kind === "room" ? "how many rooms" : "a quantity"}, 1 or more.`, field: `${box}-qty` };
@@ -1562,7 +1563,10 @@ function LineEditor({
   }
 
   // What the line reads as on a phone, before it is opened.
-  const named = (stockRoom ? rooms.find((r) => r.id === line.roomTypeId)?.label : line.description.split("\n")[0])?.trim() ?? "";
+  const named =
+    (stockRoom ? rooms.find((r) => r.id === line.roomTypeId)?.label : line.description.split("\n")[0])?.trim() ||
+    // A room typed by hand needs no type: it prints as "Room".
+    (room && line.manual ? ROOM_WITHOUT_TYPE : "");
   const counted = room
     ? `${line.quantity || 0} room${line.quantity === 1 ? "" : "s"} × ${line.nights || 0} night${line.nights === 1 ? "" : "s"} × ${inr(line.rate)}`
     : `${line.quantity || 0} × ${inr(line.rate)}${line.nights > 1 ? ` × ${line.nights} days` : ""}`;
@@ -1610,7 +1614,7 @@ function LineEditor({
         ) : null}
 
         {room && line.manual ? (
-          <Field label="Room" htmlFor={`${p}-desc`} className="col-span-full">
+          <Field label="Room type (optional)" htmlFor={`${p}-desc`} className="col-span-full">
             <Input
               id={`${p}-desc`}
               value={line.description}

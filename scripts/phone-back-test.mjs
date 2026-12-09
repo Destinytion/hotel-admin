@@ -146,6 +146,32 @@ try {
   await pause(500);
   record("closed with the cross, it opens again and stays open", (await me.eval("Boolean(document.querySelector('[data-panel]'))")) === true);
   await me.shot("back-panel", false);
+
+  // ---- a mistake below the part on screen is also shown above the buttons ----
+  await me.goto("/payments?advance=new");
+  await me.waitFor("document.querySelector('[data-panel]')");
+  await me.eval("document.querySelector('[data-panel] .overflow-auto').scrollTop = 0");
+  await me.click("Save and make receipt");
+  record("a mistake out of sight shows a note above the buttons", await me.waitFor("document.querySelector('[data-panel-note]')?.innerText.trim().length > 0", 8000), await me.eval("document.querySelector('[data-panel] [role=alert]')?.innerText ?? 'no error'"));
+  await me.shot("back-panel-note", false);
+  record("a panel's mistake is not noted twice", !(await me.eval("Boolean(document.querySelector('[data-error-note]'))")));
+  await me.clickSel("[data-panel-note]");
+  await pause(900);
+  record("tapping the note in a panel goes to the mistake", await me.eval("(() => { const a = document.querySelector('[data-panel] [role=alert]').getBoundingClientRect(); return a.top >= 0 && a.bottom <= innerHeight; })()") && !(await me.eval("Boolean(document.querySelector('[data-panel-note]'))")));
+
+  // ---- on any page, a message that appears out of sight is noted near the bottom ----
+  await me.goto("/clients");
+  await me.sees("Clients");
+  // Each in its own function: a const at the top level would clash with the next one.
+  await me.eval("(() => { window.scrollTo(0, 0); const m = document.createElement('p'); m.setAttribute('role', 'alert'); m.id = 'far-message'; m.style.marginTop = '2000px'; m.textContent = 'A message far down the page.'; document.querySelector('main').append(m); })()");
+  record("a message below the screen on a page shows the note", await me.waitFor("document.querySelector('[data-error-note]')?.innerText.includes('A message far down the page.')", 5000));
+  await me.shot("page-note", false);
+  await me.clickSel("[data-error-note]");
+  await pause(900);
+  record("tapping it goes to the message", await me.eval("(() => { const r = document.getElementById('far-message').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()") && !(await me.eval("Boolean(document.querySelector('[data-error-note]'))")));
+  await me.eval("(() => { window.scrollTo(0, 0); const m = document.createElement('p'); m.setAttribute('role', 'alert'); m.textContent = 'A message in sight.'; document.querySelector('main').prepend(m); })()");
+  await pause(600);
+  record("a message already in sight gets no note", !(await me.eval("Boolean(document.querySelector('[data-error-note]'))")));
 } catch (error) {
   failed++;
   console.log(`FAIL  stopped: ${error.message}`);
