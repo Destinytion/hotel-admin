@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowSquareOut, MagnifyingGlassMinus, MagnifyingGlassPlus } from "@phosphor-icons/react";
+import { DownloadSimple, MagnifyingGlassMinus, MagnifyingGlassPlus } from "@phosphor-icons/react";
 
 /** A4 is 210 mm wide: this many pixels on a screen. The bill is drawn for this width. */
 const A4_WIDTH = 794;
@@ -95,9 +95,10 @@ export function A4Fit({
         <p>{asPage ? "The whole A4 page, as the client gets it." : "Larger text, for reading. The PDF is always the A4 page."}</p>
         <div className="flex items-center">
           {pdfUrl ? (
-            <a href={pdfUrl} target="_blank" rel="noreferrer" data-open-pdf className={link}>
-              <ArrowSquareOut size={16} />
-              Open PDF
+            // Saved, not opened: a phone cannot show a PDF in the app, and the viewer it opens instead can take Back with it.
+            <a href={pdfUrl} download data-open-pdf className={link}>
+              <DownloadSimple size={16} />
+              Download PDF
             </a>
           ) : null}
           {asPage ? (

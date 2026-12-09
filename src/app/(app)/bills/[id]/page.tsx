@@ -14,6 +14,7 @@ import { loadBillDoc, pictureUrls } from "@/server/bill-doc";
 import { asLayout, convertsTo, planSummary } from "@/lib/bill-document";
 import { BillActions } from "./bill-actions";
 import { BillPayments } from "./bill-payments";
+import { BillViewer } from "./bill-viewer";
 
 export const metadata = { title: "Bill | Hotel Admin" };
 
@@ -374,7 +375,16 @@ async function BillContent({ params }: { params: Params }) {
             </div>
           ) : null}
           <div className="mt-3 md:hidden">
-            <BillActions {...actionProps} layout="phone" stayOver={stayOver} />
+            <BillActions
+              {...actionProps}
+              layout="phone"
+              stayOver={stayOver}
+              viewer={
+                <BillViewer title={tail ? `${kindWord} ${tail}` : kindWord} pdf={`/api/bills/${bill.id}?as=pdf`} filename={actionProps.pdfName}>
+                  <BillPaper data={paper} />
+                </BillViewer>
+              }
+            />
           </div>
 
           {bill.isSale || payments.length || canPay ? (
@@ -460,7 +470,7 @@ async function BillContent({ params }: { params: Params }) {
           </ol>
         </div>
 
-        {/* On a phone the full page is too narrow to read; the PDF opens instead (see above). */}
+        {/* On a phone the full page is too narrow to read here; View PDF shows it full screen (BillViewer). */}
         <div className="hidden bg-canvas p-4 md:block md:p-6 print:block print:bg-paper print:p-0">
           <BillPaper data={paper} />
         </div>

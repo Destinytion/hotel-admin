@@ -1,7 +1,7 @@
 "use client";
 
 import { DateInput } from "@/components/date-input";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button, ErrorText, Field, Input, Select, cx } from "@/components/ui";
 import { Menu, menuItem } from "@/components/menu";
@@ -33,7 +33,10 @@ export function BillActions({
   company,
   layout = "header",
   stayOver = false,
+  viewer,
 }: {
+  /** Phone: the button that shows the bill inside the app (in place of opening the PDF). */
+  viewer?: ReactNode;
   /*
     "header": the buttons in the page's header, on a computer. "phone": one
     dark button for the next step, Send and View PDF under it, and the rest
@@ -330,15 +333,17 @@ paying && saved ? (
               // When nothing is left to do but send it, Send is the dark button.
               className={cx("h-12 justify-center rounded-[12px] text-[16px]", main === "send" && "border-ink! bg-ink! text-on-ink!")}
             />
-            <a
-              href={`${pdf}&inline=1`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-12 items-center justify-center gap-1.5 rounded-[12px] border border-line bg-surface text-[16px] font-medium text-fg active:bg-sunken"
-            >
-              <Eye size={18} />
-              View PDF
-            </a>
+            {viewer ?? (
+              <a
+                href={`${pdf}&inline=1`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-12 items-center justify-center gap-1.5 rounded-[12px] border border-line bg-surface text-[16px] font-medium text-fg active:bg-sunken"
+              >
+                <Eye size={18} />
+                View PDF
+              </a>
+            )}
           </div>
         </div>
         {panels}
