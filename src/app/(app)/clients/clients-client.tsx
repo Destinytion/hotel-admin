@@ -21,6 +21,7 @@ import { ConflictNotice, useEvery } from "@/components/live";
 import { ReceiptLink } from "@/components/receipt-link";
 import { waNumber } from "@/components/share";
 import { SidePanel } from "@/components/side-panel";
+import { Menu, menuItem } from "@/components/menu";
 import { fmtDate, inr } from "@/lib/format";
 import {
   addClientNote,
@@ -200,12 +201,20 @@ export function ClientsClient({
         description={rows.length === 1 ? "1 client" : `${rows.length} clients`}
         actions={
           <>
+            {/* On a phone Import is in the "•••" menu, leaving one button at the top. */}
             <Link
               href="/import?what=clients"
-              className="inline-flex h-11 items-center rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken md:h-9"
+              className="inline-flex h-11 items-center rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken max-md:hidden md:h-9"
             >
               Import
             </Link>
+            <span className="md:hidden">
+              <Menu label="More" compact>
+                <Link href="/import?what=clients" role="menuitem" className={menuItem}>
+                  Import clients from a sheet
+                </Link>
+              </Menu>
+            </span>
             <Button variant="primary" onClick={() => startForm()}>
               Add client
             </Button>
@@ -311,27 +320,59 @@ export function ClientsClient({
                 </tbody>
               </table>
 
-              <ul className="divide-y divide-line border-y border-line md:hidden">
-                {visible.map((c) => (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      onClick={() => openClient(c.id)}
-                      className="flex w-full items-center gap-3 px-4 py-3 text-left"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-body font-medium text-fg">{c.name}</p>
-                        <p className="truncate text-ui text-fg-3">
-                          {[TYPE_LABEL[c.type], c.contactName].filter(Boolean).join(", ")}
-                        </p>
-                      </div>
-                      <span className="text-body tabular-nums">
-                        <Balance value={c.outstanding} />
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              {/* Phone: grouped by money: who owes, who has credit, then everyone settled, A to Z. */}
+              <div data-phone-clients className="space-y-4 px-4 pt-1 pb-4 md:hidden">
+                {visible.length === 0 ? <p className="py-6 text-center text-body text-fg-2">No clients match.</p> : null}
+                {[
+                  { key: "owe", heading: "Owe you", rows: visible.filter((c) => c.outstanding > 0.004).sort((a, b) => b.outstanding - a.outstanding) },
+                  { key: "credit", heading: "Advance with us", rows: visible.filter((c) => c.outstanding < -0.004).sort((a, b) => a.outstanding - b.outstanding) },
+                  { key: "settled", heading: "All settled", rows: visible.filter((c) => Math.abs(c.outstanding) <= 0.004) },
+                ]
+                  .filter((g) => g.rows.length)
+                  .map((g) => (
+                    <section key={g.key}>
+                      <h2 className="mb-1.5 flex justify-between px-1 text-[12px] font-semibold tracking-[0.06em] text-fg-3 uppercase">
+                        {g.heading}
+                        {g.key === "settled" ? null : (
+                          <span className="font-medium tracking-normal normal-case tabular-nums">
+                            {inr(Math.abs(g.rows.reduce((sum, c) => sum + c.outstanding, 0)))}
+                          </span>
+                        )}
+                      </h2>
+                      <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
+                        {g.rows.map((c) => (
+                          <li key={c.id}>
+                            <button type="button" onClick={() => openClient(c.id)} className="flex w-full items-center gap-3 px-3.5 py-3 text-left active:bg-sunken">
+                              <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-ui font-semibold text-fg-2">
+                                {c.name
+                                  .split(/\s+/)
+                                  .filter((w) => /^[a-z0-9]/i.test(w))
+                                  .slice(0, 2)
+                                  .map((w) => w[0].toUpperCase())
+                                  .join("")}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[15px] font-semibold text-fg">{c.name}</span>
+                                <span className="block truncate text-body text-fg-2">
+                                  {/* The contact person, or the phone when the contact is the client. */}
+                                  {[TYPE_LABEL[c.type], c.contactName && c.contactName.toLowerCase() !== c.name.toLowerCase() ? c.contactName : c.contactPhone]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
+                              </span>
+                              {g.key === "settled" ? null : (
+                                <span className={cx("shrink-0 text-right text-[15px] font-semibold tabular-nums", g.key === "owe" ? "text-warn" : "text-ok")}>
+                                  {inr(Math.abs(c.outstanding))}
+                                  <span className="block text-[12px] font-medium text-fg-3">{g.key === "owe" ? "due" : "credit"}</span>
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+              </div>
             </>
           )}
         </>

@@ -62,7 +62,7 @@ async function lastLine() {
   return me.eval("[...document.querySelectorAll('li[data-line-kind]')].pop().querySelector('[id$=-qty]').id.replace(/-qty$/, '')");
 }
 
-/** Fills in a new document on the Invoice Generator and issues it; returns its id. */
+/** Fills in a new document on the New bill screen and issues it; returns its id. */
 async function makeDocument({ layout, client, phone, event, team, total: wantRooms = 10, schedule }) {
   await me.goto(layout === "quotation" ? "/bill-generator?format=quotation" : "/bill-generator");
   if (layout !== "quotation") await me.setValue("#format", FMT[layout]);

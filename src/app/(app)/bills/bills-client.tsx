@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import Link from "@/components/link";
 import { CompanyChip, EmptyState, Input, PageHeader, StatusBadge, cx } from "@/components/ui";
-import { billState } from "@/lib/bill-state";
-import { fmtDate, fmtDateLong, inr } from "@/lib/format";
+import { billState, docName } from "@/lib/bill-state";
+import { byDateHeading, fmtDate, fmtDateLong, inr } from "@/lib/format";
 import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
 
 export type BillRow = {
@@ -40,7 +40,7 @@ export type BillRow = {
 };
 
 const FILTERS = ["all", "draft", "final", "cancelled"] as const;
-const FILTER_LABEL = { all: "All", draft: "Drafts", final: "Finalised", cancelled: "Cancelled or declined" };
+const FILTER_LABEL = { all: "All", draft: "Drafts", final: "Issued", cancelled: "Cancelled or declined" };
 
 const hrefFor = (row: BillRow) =>
   row.status === "draft" ? `/bill-generator?bill=${row.id}` : `/bills/${row.id}`;
@@ -111,34 +111,7 @@ const PHONE_TEST: Record<PhoneFilter, (r: BillRow) => boolean> = {
   closed,
 };
 
-/*
-  "GST bill 0005", "Non-GST bill 0005", "Booking 0012", "Quotation draft". The
-  two bills are named apart: each has its own numbers, so both can be 0005.
-*/
-function shortName(r: BillRow) {
-  const kind =
-    r.layout === "quotation"
-      ? r.confirmed && r.status === "final"
-        ? "Booking"
-        : "Quotation"
-      : r.layout === "proforma"
-        ? "Proforma"
-        : r.layout === "gst"
-          ? "GST bill"
-          : "Non-GST bill";
-  const tail = r.number?.split("/").pop();
-  return tail ? `${kind} ${tail}` : `${kind} draft`;
-}
-
-/** The heading a bill's date falls under: Today, This week, Earlier in December, November, November 2025. */
-function dateHeading(date: string, today: string) {
-  const days = Math.round((Date.parse(today) - Date.parse(date)) / 86_400_000);
-  if (days <= 0) return "Today";
-  if (days < 7) return "This week";
-  const month = MONTH_NAMES[Number(date.slice(5, 7)) - 1];
-  if (date.slice(0, 7) === today.slice(0, 7)) return `Earlier in ${month}`;
-  return date.slice(0, 4) === today.slice(0, 4) ? month : `${month} ${date.slice(0, 4)}`;
-}
+const shortName = (r: BillRow) => docName(r.layout, r.number, r.confirmed && r.status === "final");
 
 /** "10,000 received" on a bill part paid, or on a booking with an advance on it. */
 const receivedNote = (r: BillRow) => {
@@ -246,13 +219,7 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
   const phoneRows = (asked ? rows.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : rows)
     .filter(PHONE_TEST[phoneFilter])
     .filter((r) => !phoneCompany || r.company === phoneCompany);
-  const phoneGroups: { heading: string; rows: BillRow[] }[] = [];
-  for (const r of phoneRows) {
-    const heading = dateHeading(r.billDate, today);
-    const last = phoneGroups[phoneGroups.length - 1];
-    if (last && last.heading === heading) last.rows.push(r);
-    else phoneGroups.push({ heading, rows: [r] });
-  }
+  const phoneGroups = byDateHeading(phoneRows, (r) => r.billDate, today);
   const chip = (on: boolean) =>
     cx(
       "inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-body font-medium",

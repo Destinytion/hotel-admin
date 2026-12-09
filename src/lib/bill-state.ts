@@ -27,3 +27,23 @@ export function billState(row: {
   if (row.paid > 0) return { label: "Part paid", tone: "warn" };
   return { label: "Unpaid", tone: "warn" };
 }
+
+/*
+  What a document is called in a short line: "GST bill 0005", "Non-GST bill
+  0005", "Booking 0012", "Quotation draft". The two bills are named apart:
+  each has its own numbers, so both can be 0005.
+*/
+export function docName(layout: string, number: string | null, booking = false) {
+  const kind =
+    layout === "quotation"
+      ? booking
+        ? "Booking"
+        : "Quotation"
+      : layout === "proforma"
+        ? "Proforma"
+        : layout === "gst"
+          ? "GST bill"
+          : "Non-GST bill";
+  const tail = number?.split("/").pop();
+  return tail ? `${kind} ${tail}` : `${kind} draft`;
+}

@@ -3,6 +3,7 @@
 import { DateInput } from "@/components/date-input";
 import { useMemo, useState } from "react";
 import Link from "@/components/link";
+import { CaretRight } from "@phosphor-icons/react";
 import {
   Button,
   CompanyChip,
@@ -18,7 +19,8 @@ import { ReportTable } from "@/components/report-table";
 import { ReceiptLink } from "@/components/receipt-link";
 import { ShareReceipt, receiptMessage } from "@/components/share";
 import { SidePanel } from "@/components/side-panel";
-import { fmtDateLong, inr, round2 } from "@/lib/format";
+import { byDateHeading, fmtDate, fmtDateLong, inr, round2 } from "@/lib/format";
+import { PaymentLine } from "@/components/payment-sheet";
 import { cancelPayment, recordAdvance } from "./actions";
 
 export type PaymentRow = {
@@ -35,6 +37,9 @@ export type PaymentRow = {
   billNumber: string | null;
   /** The bill was cancelled after this payment, so it now counts as credit. */
   billCancelled: boolean;
+  /** Phone: the bill or booking it was for, in words ("GST bill 0005"), and its id. */
+  billName: string | null;
+  forId: string | null;
   client: string;
   /** The client's main phone, for sending the receipt. */
   phone: string;
@@ -128,6 +133,55 @@ export function PaymentsClient({
   const counted = visible.filter((r) => !r.cancelled);
   const total = round2(counted.reduce((sum, r) => sum + r.amount, 0));
 
+  // Phone: under date headings, each with what came in that day or month.
+  const groups = byDateHeading(visible, (r) => r.paidOn, today);
+  const forText = (r: PaymentRow) =>
+    r.billName ??
+    (r.advance ? (r.used <= 0 ? "advance, not used yet" : r.amount - r.used > 0.004 ? `advance, ${inr(round2(r.amount - r.used))} left` : "advance, used") : "");
+  const phoneList =
+    visible.length === 0 ? (
+      <p className="py-6 text-center text-body text-fg-2">No payments match these filters.</p>
+    ) : (
+      groups.map((g) => (
+        <section key={g.heading}>
+          <h2 className="mt-4 mb-1.5 flex justify-between px-1 text-[12px] font-semibold tracking-[0.06em] text-fg-3 uppercase">
+            {g.heading}
+            <span className="font-medium tracking-normal normal-case tabular-nums">
+              {inr(round2(g.rows.filter((r) => !r.cancelled).reduce((sum, r) => sum + r.amount, 0)))}
+            </span>
+          </h2>
+          <ul className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface">
+            {g.rows.map((r) => (
+              <li key={r.id}>
+                <PaymentLine
+                  paymentId={r.id}
+                  receiptNumber={r.receiptNumber}
+                  title={r.client}
+                  sub={[g.heading === "Today" ? "" : fmtDate(r.paidOn), r.mode, r.cancelled ? "cancelled" : forText(r)].filter(Boolean).join(" · ")}
+                  right={inr(r.amount)}
+                  cancelled={r.cancelled}
+                  heading={inr(r.amount)}
+                  detail={[r.client, fmtDateLong(r.paidOn), r.mode, r.reference].filter(Boolean).join(" · ")}
+                  phone={r.phone}
+                  text={receiptMessage({ client: r.client, company: r.company }, r)}
+                  onCancel={() => cancelPayment(r.id)}
+                >
+                  {/* Where the money went: the bill or booking, or the bills an advance was used on. */}
+                  {[...(r.forId && r.billName ? [{ id: r.forId, name: r.billName }] : []), ...r.usedOn.map((u) => ({ id: u.id, name: `Used on ${u.number}` }))].map((b) => (
+                    <Link key={b.id + b.name} href={`/bills/${b.id}`} className="flex min-h-13 items-center gap-3 border-t border-line text-[16px] font-medium text-fg active:bg-sunken">
+                      <span className="min-w-0 flex-1 truncate">{b.name.startsWith("Used on") ? b.name : `Open ${b.name}`}</span>
+                      <CaretRight size={16} weight="bold" aria-hidden className="shrink-0 text-fg-3" />
+                    </Link>
+                  ))}
+                  {r.billCancelled ? <p className="border-t border-line py-3 text-body text-fg-2">The bill was cancelled, so this is credit for the client.</p> : null}
+                </PaymentLine>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))
+    );
+
   const advanceButton = (
     <Button
       variant="primary"
@@ -161,11 +215,16 @@ export function PaymentsClient({
       ) : (
         <>
           <div className="flex flex-wrap items-end justify-between gap-4">
-            <dl className="flex gap-6 tabular-nums">
+            {/* Phone: one card, under the filters, in whole rupees. */}
+            <dl className="flex gap-6 tabular-nums max-md:order-last max-md:grid max-md:w-full max-md:grid-cols-2 max-md:gap-0 max-md:divide-x max-md:divide-line max-md:rounded-[14px] max-md:border max-md:border-line max-md:bg-surface max-md:[&>div]:px-3.5 max-md:[&>div]:py-2.5">
               <div>
-                <dt className="text-ui text-fg-3">Received, {rangeLabel.toLowerCase()}</dt>
+                <dt className="text-ui text-fg-3">
+                  <span className="max-md:hidden">Received, {rangeLabel.toLowerCase()}</span>
+                  <span className="md:hidden">Received</span>
+                </dt>
                 <dd data-total className="text-title font-semibold tracking-tight text-fg">
-                  {inr(total)}
+                  <span className="max-md:hidden">{inr(total)}</span>
+                  <span className="md:hidden">{inr(Math.round(total))}</span>
                 </dd>
               </div>
               <div>
@@ -208,41 +267,7 @@ export function PaymentsClient({
             rowKey={(r) => r.id}
             filename={filename}
             empty="No payments match these filters."
-            // Phone: one line for each payment; a tap opens its receipt and what can be done with it.
-            cardLine={(r) => ({
-              title: r.client,
-              sub: [fmtDateLong(r.paidOn), r.mode, r.cancelled ? "Cancelled" : ""].filter(Boolean).join(" · "),
-              right: <span className={r.cancelled ? "font-medium text-fg-3 line-through" : undefined}>{inr(r.amount)}</span>,
-            })}
-            card={(r) => (
-              <>
-                <p className="text-ui text-fg-2">
-                  {r.reference ? `${r.reference} · ` : ""}
-                  {r.billNumber
-                    ? `On ${r.billNumber}`
-                    : r.advance
-                      ? r.used > 0
-                        ? `Advance, used on ${r.usedOn.map((u) => u.number).join(", ")}`
-                        : "Advance, not yet used"
-                      : ""}
-                  {r.billCancelled ? " · bill cancelled: credit" : ""}
-                </p>
-                <div className="mt-1 flex flex-wrap items-center gap-x-5 text-ui">
-                  <ReceiptLink paymentId={r.id} receiptNumber={r.receiptNumber} />
-                  {r.cancelled ? null : (
-                    <>
-                      <ShareReceipt
-                        paymentId={r.id}
-                        receiptNumber={r.receiptNumber}
-                        phone={r.phone}
-                        text={receiptMessage({ client: r.client, company: r.company }, r)}
-                      />
-                      <CancelPayment id={r.id} />
-                    </>
-                  )}
-                </div>
-              </>
-            )}
+            phone={phoneList}
             columns={[
               {
                 label: "Date",

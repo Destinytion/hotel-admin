@@ -55,3 +55,27 @@ export function fiscalYear(iso: string) {
 
 /** Rounds to paise. */
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The heading a date falls under in a phone list: Today, This week, Earlier in December, November, November 2025. */
+export function dateHeading(date: string, today: string) {
+  const days = Math.round((Date.parse(today) - Date.parse(date)) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days < 7) return "This week";
+  const month = MONTHS_LONG[Number(date.slice(5, 7)) - 1];
+  if (date.slice(0, 7) === today.slice(0, 7)) return `Earlier in ${month}`;
+  return date.slice(0, 4) === today.slice(0, 4) ? month : `${month} ${date.slice(0, 4)}`;
+}
+
+/** Rows already newest first, in runs under their date headings. */
+export function byDateHeading<T>(rows: T[], date: (row: T) => string, today: string) {
+  const groups: { heading: string; rows: T[] }[] = [];
+  for (const row of rows) {
+    const heading = dateHeading(date(row), today);
+    const last = groups[groups.length - 1];
+    if (last && last.heading === heading) last.rows.push(row);
+    else groups.push({ heading, rows: [row] });
+  }
+  return groups;
+}

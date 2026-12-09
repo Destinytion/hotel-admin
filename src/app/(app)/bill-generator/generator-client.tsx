@@ -810,7 +810,7 @@ function GeneratorForm({
         </p>
       ) : null}
       <PageHeader
-        title={billId ? "Edit draft" : "Invoice Generator"}
+        title={billId ? "Edit draft" : "New bill"}
         description={description}
         back={
           <Link href="/bills" aria-label="Back to Bills" className="grid size-11 place-items-center rounded-lg text-fg-2 active:bg-sunken">
@@ -839,7 +839,7 @@ function GeneratorForm({
                   href="/bill-generator"
                   className="inline-flex h-11 items-center rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken md:h-9"
                 >
-                  New invoice
+                  Start a new bill
                 </Link>
               ) : null}
             </>

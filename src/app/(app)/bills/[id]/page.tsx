@@ -276,7 +276,7 @@ async function BillContent({ params }: { params: Params }) {
       </div>
 
       <div className="grid lg:grid-cols-[320px_minmax(0,1fr)] print:block">
-        <div className="border-line p-4 max-md:bg-canvas md:p-6 lg:border-r print:hidden">
+        <div className="min-w-0 border-line p-4 max-md:bg-canvas md:p-6 lg:border-r print:hidden">
           <p className="mb-3 max-md:hidden">
             <Link href="/bills" className="text-ui text-accent hover:underline">
               All bills

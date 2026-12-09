@@ -38,7 +38,10 @@ export function ReportTable<T>({
   empty,
   card,
   cardLine,
+  phone,
 }: {
+  /** On a phone, this instead of the table's own lines and header; the Excel download goes under it. */
+  phone?: ReactNode;
   /**
    * On a phone a wide table runs off the screen, so each row is shown as a
    * card there: its first column as the name, the others as "label, value"
@@ -66,8 +69,8 @@ export function ReportTable<T>({
   }
 
   return (
-    <section data-report={id} className="min-w-0 rounded-lg border border-line">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2.5">
+    <section data-report={id} className={cx("min-w-0 rounded-lg border border-line", phone !== undefined && "max-md:border-0")}>
+      <div className={cx("flex flex-wrap items-center gap-3 border-b border-line px-4 py-2.5", phone !== undefined && "max-md:hidden")}>
         <div className="min-w-0 flex-1">
           <h2 className="text-body font-semibold text-fg">{title}</h2>
           {note ? <p className="text-ui text-fg-3">{note}</p> : null}
@@ -78,8 +81,19 @@ export function ReportTable<T>({
         </Button>
       </div>
 
+      {phone !== undefined ? (
+        <div data-phone-report className="md:hidden">
+          {phone}
+          {rows.length ? (
+            <button type="button" onClick={download} className="mx-auto mt-3 flex h-11 items-center gap-1.5 px-3 text-body text-fg-2 active:text-fg">
+              <DownloadSimple size={16} />
+              Download for Excel
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {rows.length === 0 ? (
-        <p className="px-4 py-4 text-body text-fg-2">{empty}</p>
+        <p className={cx("px-4 py-4 text-body text-fg-2", phone !== undefined && "max-md:hidden")}>{empty}</p>
       ) : (
         <>
         <div className="hidden overflow-x-auto md:block">
@@ -130,7 +144,7 @@ export function ReportTable<T>({
             ) : null}
           </table>
         </div>
-        <div className="md:hidden" data-cards>
+        <div className={cx("md:hidden", phone !== undefined && "hidden")} data-cards>
           <ul className="divide-y divide-line">
             {rows.map((row) => (
               <li key={rowKey(row)}>

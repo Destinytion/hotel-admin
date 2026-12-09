@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { Button, ErrorText, Input, StatusBadge, cx } from "@/components/ui";
 import { ReceiptLink } from "@/components/receipt-link";
+import { PaymentLine } from "@/components/payment-sheet";
 import { ShareReceipt, receiptMessage } from "@/components/share";
-import { fmtDateLong, inr, round2 } from "@/lib/format";
+import { fmtDate, fmtDateLong, inr, round2 } from "@/lib/format";
 import { applyAdvance, cancelPayment, undoAdvanceUse } from "../../payments/actions";
 
 type Payment = {
@@ -63,13 +64,49 @@ export function BillPayments({
     if (!result.ok) setError(result.error);
   }
 
+  const counted = payments.filter((p) => !p.cancelled);
+  const received = round2(counted.reduce((sum, p) => sum + p.amount, 0));
+  // "From advance", "Advance": how the money reached this bill.
+  const how = (p: Payment) => (p.useId ? "From advance" : p.advance ? "Advance" : "");
+
   return (
     <>
-      <h2 className="mt-6 text-ui font-medium text-fg-3">Payments</h2>
+      <h2 className="mt-6 text-ui font-medium text-fg-3 max-md:mb-1.5 max-md:flex max-md:justify-between max-md:px-1 max-md:text-[12px] max-md:font-semibold max-md:tracking-[0.06em] max-md:uppercase">
+        Payments
+        {counted.length ? (
+          <span className="font-medium tracking-normal normal-case tabular-nums md:hidden">
+            {counted.length}, {inr(received)}
+          </span>
+        ) : null}
+      </h2>
+      {/* Phone: one line for each payment; a tap opens its receipt, Send and Cancel. */}
+      {payments.length ? (
+        <ul data-phone-payments className="divide-y divide-line overflow-hidden rounded-[14px] border border-line bg-surface md:hidden">
+          {payments.map((p) => (
+            <li key={p.id}>
+              <PaymentLine
+                paymentId={p.paymentId}
+                receiptNumber={p.receiptNumber}
+                title={inr(p.amount)}
+                sub={[fmtDate(p.paidOn), how(p), p.mode, p.receiptNumber?.split("/").pop()].filter(Boolean).join(" · ")}
+                cancelled={p.cancelled}
+                heading={inr(p.amount)}
+                detail={[fmtDateLong(p.paidOn), how(p), p.mode, p.reference].filter(Boolean).join(" · ")}
+                phone={share.phone}
+                text={receiptMessage(share, p)}
+                cancelLabel={p.useId ? "Take off this bill" : "Cancel payment"}
+                confirmQuestion={p.useId ? "Take this advance off the bill? It goes back to the client's credit." : "Cancel this payment?"}
+                confirmYes={p.useId ? "Yes, take it off" : "Yes, cancel it"}
+                onCancel={() => (p.useId ? undoAdvanceUse(p.useId) : cancelPayment(p.paymentId))}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {payments.length === 0 ? (
         <p className="mt-1 text-body text-fg-2">None recorded yet.</p>
       ) : (
-        <ul data-payments className="mt-1 divide-y divide-line">
+        <ul data-payments className="mt-1 divide-y divide-line max-md:hidden">
           {payments.map((p) => (
             <li key={p.id} data-payment={p.paymentId} className="py-2">
               <div className="flex items-baseline gap-3">
@@ -136,7 +173,8 @@ export function BillPayments({
         </ul>
       )}
 
-      {canApply && advances.length ? (
+      {/* Only while something is still due: on a fully paid bill there is nothing to use them on. */}
+      {canApply && advances.length && outstanding > 0.004 ? (
         <section data-advances className="mt-4 rounded-lg border border-line p-3">
           <h3 className="text-ui font-semibold text-fg">Advances from this client</h3>
           <p className="text-ui text-fg-3">

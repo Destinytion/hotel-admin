@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { ErrorNote } from "@/components/error-note";
+import { NavProgress } from "@/components/nav-progress";
 
 // latin-ext carries the rupee sign.
 const inter = Inter({
@@ -46,6 +47,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {children}
         {/* A mistake shown below the part on screen is also noted near the bottom, on every page. */}
         <ErrorNote />
+        <NavProgress />
       </body>
     </html>
   );
