@@ -20,6 +20,7 @@ import {
   Wallet,
 } from "@phosphor-icons/react";
 import { leaveByLink, useBackCloses } from "@/components/back-closes";
+import { InstallAppItem } from "@/components/install-app";
 import { myDrafts, type MyDraft } from "@/app/(app)/drafts-actions";
 import { inr } from "@/lib/format";
 import { cx } from "@/components/ui";
@@ -276,6 +277,7 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
                   Light or dark
                 </button>
               </li>
+              <InstallAppItem onDone={() => setOpen(null)} />
             </ul>
           </nav>
         </div>

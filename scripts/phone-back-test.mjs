@@ -35,6 +35,13 @@ async function back() {
 const where = () => me.eval("location.pathname");
 
 try {
+  // ---- the app can be added to a phone's home screen ----
+  const manifest = await fetch(`${BASE}/manifest.webmanifest`, { redirect: "manual" });
+  const app = manifest.status === 200 ? await manifest.json() : null;
+  record("the app's manifest is served before signing in", app?.display === "standalone" && app?.short_name === "Destinytion", `${manifest.status}`);
+  const icons = await Promise.all([...(app?.icons ?? []).map((i) => i.src), "/icons/apple-touch-icon.png"].map((src) => fetch(BASE + src, { redirect: "manual" }).then((r) => `${r.status} ${r.headers.get("content-type")}`)));
+  record("its icons load, with the iPhone one", icons.length === 4 && icons.every((x) => x === "200 image/png"), icons.join(", "));
+
   await me.start();
   await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1.5, mobile: true });
   await me.send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -172,6 +179,23 @@ try {
   await me.eval("(() => { window.scrollTo(0, 0); const m = document.createElement('p'); m.setAttribute('role', 'alert'); m.textContent = 'A message in sight.'; document.querySelector('main').prepend(m); })()");
   await pause(600);
   record("a message already in sight gets no note", !(await me.eval("Boolean(document.querySelector('[data-error-note]'))")));
+
+  // ---- on an iPhone, More shows how to add the app to the home screen ----
+  await me.send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1" });
+  await me.goto("/bills");
+  await me.sees("Bills");
+  await me.clickSel("[data-more-tab]");
+  record("iPhone: More offers Install app", await me.waitFor("document.querySelector('#more-menu [data-install-app]')", 5000));
+  await me.clickSel("#more-menu [data-install-app]");
+  record("iPhone: it shows the Add to Home Screen steps", await me.waitFor("document.querySelector('[data-install-steps]')?.innerText.includes('Add to Home Screen')", 5000));
+  await me.shot("install-steps", false);
+  record("the bill page has its own back arrow on a phone", await (async () => {
+    await me.goto("/bills");
+    const first = await me.eval("[...document.querySelectorAll('a[href^=\"/bills/\"]')].find((a) => a.getBoundingClientRect().height > 0)?.getAttribute('href') ?? ''");
+    if (!first) return true;
+    await me.goto(first);
+    return me.waitFor("document.querySelector('header a[aria-label=\"Back to Bills\"]')?.getBoundingClientRect().height > 0", 8000);
+  })());
 } catch (error) {
   failed++;
   console.log(`FAIL  stopped: ${error.message}`);

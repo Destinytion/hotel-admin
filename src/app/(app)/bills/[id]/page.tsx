@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/session";
 import { billState } from "@/lib/bill-state";
 import { fmtDateLong, inr, round2, todayISO } from "@/lib/format";
 import { isUuid } from "@/lib/result";
+import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
 import { ListSkeleton, PageHeader, StatusBadge } from "@/components/ui";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { loadBillDoc, pictureUrls } from "@/server/bill-doc";
@@ -164,6 +165,11 @@ async function BillContent({ params }: { params: Params }) {
     <>
       <div className="print:hidden">
         <PageHeader
+          back={
+            <Link href="/bills" aria-label="Back to Bills" className="grid size-11 place-items-center rounded-lg text-fg-2 active:bg-sunken">
+              <ArrowLeft size={20} />
+            </Link>
+          }
           title={bill.number ?? "Bill"}
           description={`${snapshot.format.title} for ${snapshot.client.name}, ${fmtDateLong(bill.billDate)}`}
           actions={

@@ -17,12 +17,17 @@ export const metadata: Metadata = {
   description: "Bills, clients and room inventory.",
   // A private app: keep it out of search results.
   robots: { index: false, follow: false },
+  // On an iPhone, "Add to Home Screen" uses this icon and name, and opens it full screen.
+  icons: { apple: "/icons/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "Destinytion", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // The colour of the phone's top bar when the app runs from the home screen.
+  themeColor: "#fcfcfd",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
