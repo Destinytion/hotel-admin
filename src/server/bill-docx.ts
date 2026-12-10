@@ -45,7 +45,7 @@ const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
   amount in words, payment details, stamp.
 */
 export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
-  // A quotation of a company with its own look (AN Tours) is drawn by its own file.
+  // Every document of a company with its own look (AN Tours) is drawn by its own file.
   if (usesBand(doc)) return renderBandBillDocx(doc, pictures);
   const { company, client, details, layout } = doc;
   const proforma = layout === "proforma";

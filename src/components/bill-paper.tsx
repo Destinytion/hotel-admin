@@ -44,7 +44,7 @@ const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
   downloads are drawn from the same BillDoc and follow the same order.
 */
 export function BillPaper({ data }: { data: PaperData }) {
-  // A quotation of a company with its own look (AN Tours) is drawn by its own file.
+  // Every document of a company with its own look (AN Tours) is drawn by its own file.
   if (usesBand(data)) return <BandPaper data={data} />;
   const { company, client, details, layout } = data;
   const accent = billPalette.deep;

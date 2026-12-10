@@ -393,7 +393,7 @@ const pageCount = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Pag
 */
 export async function renderBillPdf(doc: BillDoc, pictures: CompanyPictures) {
   registerPdfFonts();
-  // A quotation of a company with its own look (AN Tours) is drawn by its own file; every other document as before.
+  // Every document of a company with its own look (AN Tours) is drawn by its own file; Destinytion's as before.
   const Drawn = usesBand(doc) ? BandBillDocument : BillDocument;
   const first = await renderToBuffer(<Drawn doc={doc} pictures={pictures} pages={1} />);
   const pages = pageCount(first);

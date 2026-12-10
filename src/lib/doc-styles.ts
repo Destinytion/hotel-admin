@@ -1,11 +1,13 @@
 import { billPalette } from "@/lib/bill-palette";
-import { QUOTATION_NOTE, REFUND_NOTE, detailRows, fixedNotes, type BillDoc } from "@/lib/bill-document";
+import { QUOTATION_NOTE, REFUND_NOTE, detailRows, fixedNotes, layoutWords, rateFirst, type BillDoc, type Layout } from "@/lib/bill-document";
 
 /*
   How a company's documents look. Two companies run by the same people can
   pick different styles, so a client who deals with both never sees the same
-  paper twice. "classic" is Destinytion's teal letterhead; "band" puts a navy
-  band across the top, in another typeface, with its own wording.
+  paper twice. "classic" is Destinytion's teal letterhead; "band" (AN Tours)
+  is set in the colours of its logo: the logo on white over an amber line,
+  charcoal table headings, another typeface and its own wording. No text is
+  amber; it is only the line.
 
   Only the look and the fixed wording change. Every figure, field and rule
   is the same in both: they are drawn from the same bill.
@@ -14,17 +16,15 @@ export type DocStyle = "classic" | "band";
 export const asDocStyle = (value: unknown): DocStyle => (value === "band" ? "band" : "classic");
 
 export const bandPalette = {
-  ink: "#1d232b",
-  muted: "#5f6772",
-  /** The band, headings and the total. */
-  navy: "#1d3456",
-  /** Small labels and the monogram's frame. */
-  gold: "#a8844f",
-  line: "#ddd6ca",
-  /** Table headings. */
-  sand: "#f3f0ea",
-  /** Light text on the band. */
-  onBand: "#c9d3e2",
+  ink: "#1f2328",
+  muted: "#646b75",
+  /** Table headings, section headings and the total line: the logo's charcoal. */
+  char: "#23272e",
+  /** The line under the top of the page: the logo's amber. Never used for text. */
+  amber: "#f2a900",
+  line: "#e3e1dc",
+  /** The bank details and the GST table's heading row. */
+  sand: "#f5f4f1",
   white: "#ffffff",
 } as const;
 
@@ -83,7 +83,7 @@ export const quotationNote = (style: unknown) => (asDocStyle(style) === "band" ?
 */
 type BillDocLike = Parameters<typeof fixedNotes>[0] & Pick<BillDoc, "details" | "company">;
 
-/** The booking confirmation's notes, reworded, numbered under "Terms". Null when there are none. */
+/** The fixed notes, reworded, listed under "Terms". Null when there are none (a Non-GST bill, an unpaid quotation). */
 export function bandNotes(doc: BillDocLike) {
   const fixed = fixedNotes(doc);
   if (!fixed) return null;
@@ -100,7 +100,8 @@ export function bandNotes(doc: BillDocLike) {
   return {
     heading: "Terms",
     points: [...fixed.points, ...fixed.lines].map(reword),
-    closing: `We look forward to your stay${hotel ? ` at ${hotel}` : ""}. For any questions, please call or write to us.`,
+    // A GST invoice has only its one line and no closing.
+    closing: fixed.closing ? `We look forward to your stay${hotel ? ` at ${hotel}` : ""}. For any questions, please call or write to us.` : "",
   };
 }
 
@@ -119,5 +120,48 @@ export function bandSignOff(doc: BillDoc) {
 /** "1st Installment" as "1st", so the plan's first column is short. */
 export const bandInstalment = (label: string) => label.replace(/\s*instal+ment$/i, "").trim() || label;
 
-/** The band style is used for this document: a quotation (or booking confirmation) of a company set to it. */
-export const usesBand = (doc: Pick<BillDoc, "layout" | "company">) => doc.layout === "quotation" && asDocStyle(doc.company.docStyle) === "band";
+/** The band style is used for this document: any document of a company set to it. */
+export const usesBand = (doc: Pick<BillDoc, "company">) => asDocStyle(doc.company.docStyle) === "band";
+
+export type BandColumn = { key: "sno" | "item" | "rate" | "qty" | "days" | "amount"; label: string; width: number; right: boolean };
+
+/** The charges table in the band style: short headings, in each layout's own order (rate first on a quotation or proforma). */
+export function bandColumns(layout: Layout): BandColumn[] {
+  const days = layout === "quotation" ? "Nights" : "Days";
+  return rateFirst(layout)
+    ? [
+        { key: "item", label: "Item", width: 42, right: false },
+        { key: "rate", label: "Rate (₹)", width: 16, right: true },
+        { key: "qty", label: "Qty", width: 12, right: true },
+        { key: "days", label: days, width: 12, right: true },
+        { key: "amount", label: "Amount (₹)", width: 18, right: true },
+      ]
+    : [
+        { key: "sno", label: "#", width: 6, right: false },
+        { key: "item", label: "Item", width: 38, right: false },
+        { key: "qty", label: "Qty", width: 11, right: true },
+        { key: "days", label: days, width: 11, right: true },
+        { key: "rate", label: "Rate (₹)", width: 16, right: true },
+        { key: "amount", label: "Amount (₹)", width: 18, right: true },
+      ];
+}
+
+/** Who the document is for: "Prepared for" on a quotation, the format's own words ("Billed to") on the others. */
+export function bandToLabel(layout: Layout) {
+  if (layout === "quotation") return "Prepared for";
+  const to = layoutWords(layout).to;
+  return to.charAt(0) + to.slice(1).toLowerCase();
+}
+
+/** What an invoice also prints under who it is for, as the formats do: place of supply and booking reference. */
+export function bandMeta(doc: BillDoc): [string, string][] {
+  if (rateFirst(doc.layout)) return [];
+  const rows: [string, string][] = [
+    ["Place of supply", doc.details.placeOfSupply],
+    ["Booking ref", doc.details.bookingRef],
+  ];
+  return rows.filter(([, v]) => v.trim() !== "");
+}
+
+/** The total's label: "Total" on a quotation, the format's own words on the others. */
+export const bandTotalLabel = (layout: Layout, label: string) => (layout === "quotation" ? "Total" : label);
