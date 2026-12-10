@@ -59,11 +59,11 @@ const isActive = (pathname: string, href: string) =>
   href === "/" ? pathname === "/" : pathname.startsWith(href);
 
 /** What the round New button on a phone offers: a document in each format, as tiles two by two. */
-const NEW_DOCS: { href: string; label: string; hint: string; icon: Icon; tone: string }[] = [
-  { href: "/bill-generator?format=quotation", label: "Quotation", hint: "Price to accept", icon: FileText, tone: "bg-accent-soft text-accent" },
-  { href: "/bill-generator?format=proforma", label: "Proforma", hint: "Pay before the stay", icon: HourglassMedium, tone: "bg-warn-soft text-warn" },
-  { href: "/bill-generator?format=gst", label: "GST invoice", hint: "Final bill, GSTINs", icon: Receipt, tone: "bg-sunken text-fg-2" },
-  { href: "/bill-generator?format=non-gst", label: "Non-GST bill", hint: "Client without GST", icon: ReceiptX, tone: "bg-sunken text-fg-2" },
+const NEW_DOCS: { layout: string; href: string; label: string; hint: string; icon: Icon; tone: string }[] = [
+  { layout: "quotation", href: "/bill-generator?format=quotation", label: "Quotation", hint: "Price to accept", icon: FileText, tone: "bg-accent-soft text-accent" },
+  { layout: "proforma", href: "/bill-generator?format=proforma", label: "Proforma", hint: "Pay before the stay", icon: HourglassMedium, tone: "bg-warn-soft text-warn" },
+  { layout: "gst", href: "/bill-generator?format=gst", label: "GST invoice", hint: "Final bill, GSTINs", icon: Receipt, tone: "bg-sunken text-fg-2" },
+  { layout: "non-gst", href: "/bill-generator?format=non-gst", label: "Non-GST bill", hint: "Client without GST", icon: ReceiptX, tone: "bg-sunken text-fg-2" },
 ];
 /** And, across the bottom, money taken before there is a bill: opens Payments with the advance form ready. */
 const NEW_ADVANCE = { href: "/payments?advance=new", label: "Advance payment", hint: "Money received before there is a bill" };
@@ -170,6 +170,7 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   // It starts on the main company (the first added) every time the list opens.
   const [companies, setCompanies] = useState<MenuCompany[]>([]);
   const [companyId, setCompanyId] = useState("");
+  const pickedCompany = companies.find((c) => c.id === companyId);
   const openNew = () => {
     setOpen((o) => (o === "new" ? null : "new"));
     void myDrafts().then((result) => {
@@ -275,7 +276,8 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
               </div>
             ) : null}
             <ul className="grid grid-cols-2 gap-2 px-4">
-              {NEW_DOCS.map((item) => (
+              {/* Only the documents the picked company has switched on (AN Tours: quotation and Non-GST bill). */}
+              {NEW_DOCS.filter((item) => !pickedCompany || pickedCompany.layouts.includes(item.layout)).map((item) => (
                 <li key={item.href}>
                   <Link href={forCompany(item.href)} replace onClick={go} className="block rounded-[12px] border border-line p-2.5 active:bg-sunken">
                     <span aria-hidden className={cx("grid size-8 place-items-center rounded-[9px]", item.tone)}>

@@ -28,15 +28,17 @@ export async function myDrafts() {
   });
 }
 
-export type MenuCompany = { id: string; name: string; initials: string; color: string };
+export type MenuCompany = { id: string; name: string; initials: string; color: string; /** The layouts it has switched on ("quotation", "gst", ...). */ layouts: string[] };
 
 /** The companies a new document can be made for, for the switch at the top of the phone's New list. The first one added (the main company) comes first and is picked to start with. */
 export async function menuCompanies() {
   return run(async (): Promise<MenuCompany[]> => {
     await requireUser();
-    const found = await db.execute<MenuCompany>(sql`
-      select id, name, initials, color from companies where active order by created_at, name
+    const found = await db.execute<Omit<MenuCompany, "layouts"> & { layouts: string[] | null }>(sql`
+      select c.id, c.name, c.initials, c.color,
+        (select array_agg(distinct f.layout) from formats f where f.company_id = c.id and f.active) as layouts
+      from companies c where c.active order by c.created_at, c.name
     `);
-    return found.rows.map((r) => ({ id: r.id, name: r.name, initials: r.initials, color: r.color }));
+    return found.rows.map((r) => ({ id: r.id, name: r.name, initials: r.initials, color: r.color, layouts: r.layouts ?? [] }));
   });
 }
