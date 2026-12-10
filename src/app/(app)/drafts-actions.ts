@@ -27,3 +27,16 @@ export async function myDrafts() {
     return found.rows.map((r) => ({ id: r.id, client: r.client, format: r.format, total: Number(r.total) }));
   });
 }
+
+export type MenuCompany = { id: string; name: string; initials: string; color: string };
+
+/** The companies a new document can be made for, for the switch at the top of the phone's New list. The first one added (the main company) comes first and is picked to start with. */
+export async function menuCompanies() {
+  return run(async (): Promise<MenuCompany[]> => {
+    await requireUser();
+    const found = await db.execute<MenuCompany>(sql`
+      select id, name, initials, color from companies where active order by created_at, name
+    `);
+    return found.rows.map((r) => ({ id: r.id, name: r.name, initials: r.initials, color: r.color }));
+  });
+}

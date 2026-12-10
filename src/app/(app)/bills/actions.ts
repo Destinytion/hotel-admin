@@ -10,10 +10,11 @@ import { logActivity } from "@/server/activity";
 import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
 import { assertBookingFits, documentReceived } from "@/server/bookings";
 import { checkPaidOn } from "@/server/paid-on";
-import { QUOTATION_NOTE, asLayout, defaultSchedule, readSchedule, type Layout } from "@/lib/bill-document";
+import { quotationNote } from "@/lib/doc-styles";
+import { asLayout, defaultSchedule, readSchedule, type Layout } from "@/lib/bill-document";
 
-/** The note a format starts with, from the user's own formats. */
-const starterNote = (layout: Layout) => (layout === "quotation" ? QUOTATION_NOTE : "");
+/** The note a format starts with, from the user's own formats; a quotation's letter depends on the company's style. */
+const starterNote = (layout: Layout, docStyle: string) => (layout === "quotation" ? quotationNote(docStyle) : "");
 
 /*
   Records money received, with its own receipt number. On an invoice it is a
@@ -184,7 +185,7 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
   const [lines, [fromFormat], [company]] = await Promise.all([
     db.select().from(schema.billLines).where(eq(schema.billLines.billId, id)).orderBy(asc(schema.billLines.position)),
     db.select({ layout: schema.formats.layout }).from(schema.formats).where(eq(schema.formats.id, bill.formatId)),
-    db.select({ phone: schema.companies.phone }).from(schema.companies).where(eq(schema.companies.id, bill.companyId)),
+    db.select({ phone: schema.companies.phone, docStyle: schema.companies.docStyle }).from(schema.companies).where(eq(schema.companies.id, bill.companyId)),
   ]);
 
   let formatId = bill.formatId;
@@ -247,7 +248,7 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
   const data: Record<string, unknown> = { ...kept, ...(revise ? { revises: bill.id } : {}), ...(replacing ? { replaces: bill.id } : {}) };
   if (toLayout !== fromLayout) {
     const notes = typeof old.notes === "string" ? old.notes.trim() : "";
-    if (!notes || fromLayout === "proforma" || fromLayout === "quotation") data.notes = starterNote(toLayout);
+    if (!notes || fromLayout === "proforma" || fromLayout === "quotation") data.notes = starterNote(toLayout, company?.docStyle ?? "classic");
     if (toLayout === "quotation") {
       if (!readSchedule(old).length) data.schedule = defaultSchedule();
       const details = (old.details && typeof old.details === "object" ? old.details : {}) as Record<string, unknown>;

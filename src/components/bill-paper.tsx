@@ -27,6 +27,8 @@ import {
 } from "@/lib/bill-document";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
+import { usesBand } from "@/lib/doc-styles";
+import { BandPaper } from "./bill-paper-band";
 
 export type PaperData = BillDoc & {
   /** Where the company's logo and stamp are served from, if it has them. */
@@ -42,6 +44,8 @@ const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
   downloads are drawn from the same BillDoc and follow the same order.
 */
 export function BillPaper({ data }: { data: PaperData }) {
+  // A quotation of a company with its own look (AN Tours) is drawn by its own file.
+  if (usesBand(data)) return <BandPaper data={data} />;
   const { company, client, details, layout } = data;
   const accent = billPalette.deep;
   const cols = itemColumns(layout);

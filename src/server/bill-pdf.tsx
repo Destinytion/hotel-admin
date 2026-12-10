@@ -25,6 +25,8 @@ import { billPalette } from "@/lib/bill-palette";
 import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import { pdfImage, registerPdfFonts, type CompanyPictures } from "./doc-assets";
+import { usesBand } from "@/lib/doc-styles";
+import { BandBillDocument } from "./bill-pdf-band";
 
 const { ink: INK, muted: MUTED, line: LINE, panel: SOFT, accent, deep, stripe, white } = billPalette;
 // The foot line of an A4 page, measured from the top: with the page's line height set, react-pdf drops a numbered line placed from the bottom.
@@ -391,7 +393,9 @@ const pageCount = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Pag
 */
 export async function renderBillPdf(doc: BillDoc, pictures: CompanyPictures) {
   registerPdfFonts();
-  const first = await renderToBuffer(<BillDocument doc={doc} pictures={pictures} pages={1} />);
+  // A quotation of a company with its own look (AN Tours) is drawn by its own file; every other document as before.
+  const Drawn = usesBand(doc) ? BandBillDocument : BillDocument;
+  const first = await renderToBuffer(<Drawn doc={doc} pictures={pictures} pages={1} />);
   const pages = pageCount(first);
-  return pages > 1 ? renderToBuffer(<BillDocument doc={doc} pictures={pictures} pages={pages} />) : first;
+  return pages > 1 ? renderToBuffer(<Drawn doc={doc} pictures={pictures} pages={pages} />) : first;
 }

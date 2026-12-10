@@ -45,6 +45,14 @@ export function registerPdfFonts() {
       { src: path.join(fonts, "Inter-SemiBold.ttf"), fontWeight: 600 },
     ],
   });
+  // The "band" document style's typeface (doc-styles.ts), so its papers do not look like the classic ones.
+  Font.register({
+    family: "IBM Plex Sans",
+    fonts: [
+      { src: path.join(fonts, "IBMPlexSans-Regular.ttf"), fontWeight: 400 },
+      { src: path.join(fonts, "IBMPlexSans-SemiBold.ttf"), fontWeight: 600 },
+    ],
+  });
   // Names and addresses are never broken across lines with a hyphen.
   Font.registerHyphenationCallback((word) => [word]);
 }

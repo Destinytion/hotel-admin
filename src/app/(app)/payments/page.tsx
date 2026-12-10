@@ -78,7 +78,8 @@ async function PaymentsContent({ searchParams }: { searchParams: SearchParams })
       .select({ id: schema.companies.id, name: schema.companies.name })
       .from(schema.companies)
       .where(eq(schema.companies.active, true))
-      .orderBy(asc(schema.companies.name)),
+      // The main company first, so an advance starts with it.
+      .orderBy(asc(schema.companies.createdAt), asc(schema.companies.name)),
     db
       .select({ id: schema.clients.id, name: schema.clients.name })
       .from(schema.clients)
@@ -122,7 +123,7 @@ async function PaymentsContent({ searchParams }: { searchParams: SearchParams })
 
   return (
     <>
-      <ReportFilters path="/payments" range={range} companies={companies} companyId={companyId} />
+      <ReportFilters path="/payments" range={range} companies={companies} companyId={companyId} phone={false} />
       <PaymentsClient
         key={`${range.from}-${range.to}-${companyId}-${openAdvance}`}
         openAdvance={openAdvance}
@@ -133,6 +134,8 @@ async function PaymentsContent({ searchParams }: { searchParams: SearchParams })
         clients={clients}
         today={today}
         advanceFor={advanceFor}
+        advanceCompany={companyId ?? ""}
+        filters={{ path: "/payments", range, companies, companyId }}
       />
     </>
   );
@@ -141,10 +144,8 @@ async function PaymentsContent({ searchParams }: { searchParams: SearchParams })
 export default function PaymentsPage({ searchParams }: { searchParams: SearchParams }) {
   return (
     <>
-      <PageHeader
-        title="Payments"
-        description="Money received from clients."
-      />
+      {/* Phone: the list draws a shorter top of its own (title, + Advance, filters as pills). */}
+      <PageHeader title="Payments" description="Money received from clients." phone={false} />
       {inventoryScreen() ? <LinkTabs label="Payments" current="/payments" tabs={PAYMENT_TABS} /> : null}
       <Suspense fallback={<ListSkeleton />}>
         <PaymentsContent searchParams={searchParams} />

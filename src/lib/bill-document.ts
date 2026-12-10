@@ -257,6 +257,8 @@ export type DocCompany = {
   name: string;
   initials: string;
   color: string;
+  /** How a quotation or booking confirmation looks: "classic" or "band". Older snapshots have none: classic. */
+  docStyle?: string;
   address: string;
   registration: string;
   email: string;

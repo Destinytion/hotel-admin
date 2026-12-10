@@ -28,7 +28,8 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
   // Rooms are typed by hand on bills for now; with the switch on, rooms from Inventory are offered too.
   const fromInventory = inventoryInBills();
   const [companies, formats, clients, allRooms, services, teamRows] = await Promise.all([
-    db.select().from(schema.companies).where(eq(schema.companies.active, true)).orderBy(asc(schema.companies.name)),
+    // The first company added (the main one) comes first, so a new bill starts with it.
+    db.select().from(schema.companies).where(eq(schema.companies.active, true)).orderBy(asc(schema.companies.createdAt), asc(schema.companies.name)),
     db
       .select()
       .from(schema.formats)
@@ -103,6 +104,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
       name: c.name,
       initials: c.initials,
       color: c.color,
+      docStyle: c.docStyle,
       address: c.address,
       registration: c.registration,
       email: c.email,
@@ -255,6 +257,9 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
 
   // ?format=quotation (Home's "New quotation") starts a new one in that format.
   const initialLayout = !draft && typeof params.format === "string" ? asLayout(params.format) : null;
+  // ?company= (the company pill in the phone's New list) starts it for that company.
+  const initialCompanyId =
+    !draft && typeof params.company === "string" && options.companies.some((c) => c.id === params.company) ? params.company : "";
 
   return (
     <GeneratorClient
@@ -262,6 +267,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
       draft={draft}
       today={todayISO()}
       initialLayout={initialLayout}
+      initialCompanyId={initialCompanyId}
       initialClientId={clientId}
       description={DESCRIPTION}
     />

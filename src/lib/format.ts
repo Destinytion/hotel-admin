@@ -79,3 +79,9 @@ export function byDateHeading<T>(rows: T[], date: (row: T) => string, today: str
   }
   return groups;
 }
+
+/** A company's name, short enough for a switch or a line on a phone: "Destinytion", "AN Tours". */
+export const shortCompanyName = (name: string) => {
+  const words = name.split(/\s+/).filter(Boolean);
+  return words[0] && words[0].length > 3 ? words[0] : words.slice(0, 2).join(" ");
+};

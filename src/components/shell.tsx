@@ -10,19 +10,25 @@ import {
   CircleHalf,
   ClockCounterClockwise,
   DotsThreeOutline,
+  FileText,
   Files,
   GearSix,
+  HandCoins,
+  HourglassMedium,
   House,
   Plus,
   Receipt,
+  ReceiptX,
   UploadSimple,
   UsersThree,
   Wallet,
+  X,
+  type Icon,
 } from "@phosphor-icons/react";
 import { leaveByLink, useBackCloses } from "@/components/back-closes";
 import { InstallAppItem } from "@/components/install-app";
-import { myDrafts, type MyDraft } from "@/app/(app)/drafts-actions";
-import { inr } from "@/lib/format";
+import { menuCompanies, myDrafts, type MenuCompany, type MyDraft } from "@/app/(app)/drafts-actions";
+import { inr, shortCompanyName } from "@/lib/format";
 import { cx } from "@/components/ui";
 import { SearchButton } from "@/components/command-palette";
 
@@ -52,15 +58,15 @@ function toggleTheme() {
 const isActive = (pathname: string, href: string) =>
   href === "/" ? pathname === "/" : pathname.startsWith(href);
 
-/** What the round New button on a phone offers: a document in each format, or money taken before there is a bill. */
-const NEW = [
-  { href: "/bill-generator?format=quotation", label: "Quotation", hint: "A price for the client to accept" },
-  { href: "/bill-generator?format=proforma", label: "Proforma invoice", hint: "Ask for payment before the stay" },
-  { href: "/bill-generator?format=gst", label: "GST invoice", hint: "The final bill, with GSTINs" },
-  { href: "/bill-generator?format=non-gst", label: "Non-GST bill", hint: "For a client without GST" },
-  // Opens Payments with the advance form ready.
-  { href: "/payments?advance=new", label: "Advance payment", hint: "Money received before there is a bill" },
+/** What the round New button on a phone offers: a document in each format, as tiles two by two. */
+const NEW_DOCS: { href: string; label: string; hint: string; icon: Icon; tone: string }[] = [
+  { href: "/bill-generator?format=quotation", label: "Quotation", hint: "Price to accept", icon: FileText, tone: "bg-accent-soft text-accent" },
+  { href: "/bill-generator?format=proforma", label: "Proforma", hint: "Pay before the stay", icon: HourglassMedium, tone: "bg-warn-soft text-warn" },
+  { href: "/bill-generator?format=gst", label: "GST invoice", hint: "Final bill, GSTINs", icon: Receipt, tone: "bg-sunken text-fg-2" },
+  { href: "/bill-generator?format=non-gst", label: "Non-GST bill", hint: "Client without GST", icon: ReceiptX, tone: "bg-sunken text-fg-2" },
 ];
+/** And, across the bottom, money taken before there is a bill: opens Payments with the advance form ready. */
+const NEW_ADVANCE = { href: "/payments?advance=new", label: "Advance payment", hint: "Money received before there is a bill" };
 
 /** On a phone the bottom bar holds Home, Bills, New and Payments; the rest open from "More". */
 const MORE = [
@@ -160,12 +166,24 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   const [open, setOpen] = useState<"more" | "new" | null>(null);
   // This person's unfinished drafts, asked for each time the New list opens and offered at the top of it.
   const [drafts, setDrafts] = useState<MyDraft[]>([]);
+  // With more than one company, a small switch at the top of the New list picks which one the new document is for.
+  // It starts on the main company (the first added) every time the list opens.
+  const [companies, setCompanies] = useState<MenuCompany[]>([]);
+  const [companyId, setCompanyId] = useState("");
   const openNew = () => {
     setOpen((o) => (o === "new" ? null : "new"));
     void myDrafts().then((result) => {
       if (result.ok) setDrafts(result.data);
     });
+    setCompanyId("");
+    void menuCompanies().then((result) => {
+      if (!result.ok) return;
+      setCompanies(result.data);
+      setCompanyId(result.data[0]?.id ?? "");
+    });
   };
+  /** A New list link, for the company picked in the pills. */
+  const forCompany = (href: string) => (companies.length > 1 && companyId ? `${href}&company=${companyId}` : href);
   // The screen from the More list that is open, if any: it lights up More. The longest
   // match wins, so "Payments" does not light up on "Payments to hotels".
   const current = [...more]
@@ -213,7 +231,7 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
             id="new-menu"
             aria-label="New"
             // Pinned to the screen itself, like the bar, so it sits right on top of the bar whatever the address bar is doing.
-            className="fixed inset-x-0 bottom-(--tabbar-h) z-20 max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
+            className="fixed inset-x-0 bottom-(--tabbar-h) z-20 max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-3 shadow-lg"
           >
             {/* The list opens upward from the bar, so these arriving a moment later do not move the rows under them. */}
             {drafts.length ? (
@@ -233,17 +251,56 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
                 </ul>
               </div>
             ) : null}
-            <p className="px-5 pt-4 pb-2 text-[17px] font-semibold text-fg">What do you want to add?</p>
-            <ul className="divide-y divide-line">
-              {NEW.map((item) => (
+            <p className="px-4 pt-3.5 pb-2 text-[16px] font-semibold text-fg">New</p>
+            {companies.length > 1 ? (
+              <div className="px-4 pb-2.5">
+                <div role="radiogroup" aria-label="Company" data-new-company className="flex rounded-[10px] bg-sunken p-0.5">
+                  {companies.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={companyId === c.id}
+                      aria-label={c.name}
+                      onClick={() => setCompanyId(c.id)}
+                      className={cx(
+                        "h-8 min-w-0 flex-1 truncate rounded-[8px] px-2 text-ui font-medium",
+                        companyId === c.id ? "bg-surface text-fg shadow-sm" : "text-fg-3",
+                      )}
+                    >
+                      {shortCompanyName(c.name)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <ul className="grid grid-cols-2 gap-2 px-4">
+              {NEW_DOCS.map((item) => (
                 <li key={item.href}>
-                  <Link href={item.href} replace onClick={go} className="flex min-h-15 flex-col justify-center px-5 py-2.5 active:bg-sunken">
-                    <span className="text-[16px] font-semibold text-fg">{item.label}</span>
-                    <span className="text-body text-fg-2">{item.hint}</span>
+                  <Link href={forCompany(item.href)} replace onClick={go} className="block rounded-[12px] border border-line p-2.5 active:bg-sunken">
+                    <span aria-hidden className={cx("grid size-8 place-items-center rounded-[9px]", item.tone)}>
+                      <item.icon size={18} />
+                    </span>
+                    <span className="mt-2 block text-[15px] font-semibold leading-tight text-fg">{item.label}</span>
+                    <span className="mt-0.5 block text-ui leading-snug text-fg-2">{item.hint}</span>
                   </Link>
                 </li>
               ))}
             </ul>
+            <Link
+              href={forCompany(NEW_ADVANCE.href)}
+              replace
+              onClick={go}
+              className="mx-4 mt-2 flex items-center gap-2.5 rounded-[12px] border border-line p-2.5 active:bg-sunken"
+            >
+              <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-ok-soft text-ok">
+                <HandCoins size={18} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] font-semibold leading-tight text-fg">{NEW_ADVANCE.label}</span>
+                <span className="block truncate text-ui text-fg-2">{NEW_ADVANCE.hint}</span>
+              </span>
+            </Link>
           </nav>
         </div>
       ) : null}
@@ -326,10 +383,10 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
           aria-expanded={open === "new"}
           aria-controls="new-menu"
           onClick={openNew}
-          className="col-start-3 row-start-1 flex items-center justify-center"
+          className="group col-start-3 row-start-1 flex items-center justify-center outline-none"
         >
-          <span className="grid size-11 place-items-center rounded-full bg-ink text-on-ink">
-            <Plus size={22} weight="bold" />
+          <span className="grid size-11 place-items-center rounded-full bg-ink text-on-ink group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent">
+            {open === "new" ? <X size={20} weight="bold" /> : <Plus size={22} weight="bold" />}
           </span>
         </button>
         <button

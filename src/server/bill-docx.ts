@@ -26,6 +26,8 @@ import { fmtDateLong, inr } from "@/lib/format";
 import { amountInWords } from "@/lib/words";
 import type { CompanyPictures } from "./doc-assets";
 import { CONTENT, FONT, PAGE, cell, hex, para, picture, run, table } from "./docx-kit";
+import { usesBand } from "@/lib/doc-styles";
+import { renderBandBillDocx } from "./bill-docx-band";
 
 const accent = hex(billPalette.deep);
 const ink = hex(billPalette.ink);
@@ -43,6 +45,8 @@ const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
   amount in words, payment details, stamp.
 */
 export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
+  // A quotation of a company with its own look (AN Tours) is drawn by its own file.
+  if (usesBand(doc)) return renderBandBillDocx(doc, pictures);
   const { company, client, details, layout } = doc;
   const proforma = layout === "proforma";
   const quote = layout === "quotation";

@@ -1,0 +1,284 @@
+import type { CSSProperties } from "react";
+import localFont from "next/font/local";
+import {
+  daysShown,
+  isBookingConfirmation,
+  planSummary,
+  planWords,
+  scheduleShown,
+  splitDescription,
+  teamAboveClient,
+  totalRows,
+} from "@/lib/bill-document";
+import { bandDetailRows, bandInstalment, bandNotes, bandPalette, bandSignOff, styleWords } from "@/lib/doc-styles";
+import { fmtDateLong, inr } from "@/lib/format";
+import { amountInWords } from "@/lib/words";
+import type { PaperData } from "./bill-paper";
+import styles from "./bill-paper-band.module.css";
+
+const plex = localFont({
+  src: [
+    { path: "../../public/fonts/IBMPlexSans-Regular.ttf", weight: "400" },
+    { path: "../../public/fonts/IBMPlexSans-SemiBold.ttf", weight: "600" },
+  ],
+  display: "swap",
+});
+
+const P = bandPalette;
+const W = styleWords("band");
+const money = (n: number) => (n < 0 ? `- ${inr(-n)}` : inr(n));
+const plain = (n: number) => inr(n).replace("₹", "");
+
+function Heading({ children }: { children: string }) {
+  return (
+    <h3 className="mt-5 mb-2 flex items-center gap-2.5 text-[9.5px] font-semibold uppercase tracking-[0.16em]" style={{ color: P.navy }}>
+      {children}
+      <span aria-hidden className="h-px flex-1" style={{ background: P.line }} />
+    </h3>
+  );
+}
+
+/*
+  AN Tours' quotation and booking confirmation on screen, as in its PDF
+  (server/bill-pdf-band.tsx): a navy band across the top, IBM Plex Sans,
+  light table headings and a plain total line.
+*/
+export function BandPaper({ data }: { data: PaperData }) {
+  const { company, client, details } = data;
+  const confirmed = isBookingConfirmation(data);
+  const rows = bandDetailRows(data);
+  const notes = bandNotes(data);
+  const schedule = scheduleShown(data.schedule);
+  const plan = planSummary(data);
+  const contact = [company.address, company.phone, company.email].filter((v) => v.trim()).join("  ·  ");
+  const th = "px-2 py-1.5 text-[9.5px] font-semibold";
+  const kicker = "mb-1 text-[9px] font-semibold uppercase tracking-[0.14em]";
+  const team = teamAboveClient(data.layout, details);
+
+  return (
+    <article
+      aria-label="Bill preview"
+      data-layout={data.layout}
+      data-style="band"
+      style={{ "--paper": P.white, color: P.ink } as CSSProperties}
+      className={`${styles.paper} ${plex.className} relative mx-auto w-full max-w-[794px] overflow-hidden border border-paper-line bg-paper text-[11px] leading-[1.45]`}
+    >
+      {data.cancelled ? (
+        <p className="absolute right-6 top-36 rotate-[-8deg] border-2 border-bad px-3 py-1 text-[18px] font-semibold uppercase tracking-[0.12em] text-bad sm:right-10 a4:right-10">
+          {data.cancelledLabel ?? "Cancelled"}
+        </p>
+      ) : null}
+
+      <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-5 py-5 text-white sm:px-10 a4:px-10" style={{ background: P.navy }}>
+        <div className="flex min-w-0 flex-[2_1_250px] items-center gap-3">
+          {data.logoUrl ? (
+            <span className="grid h-[88px] w-[100px] shrink-0 place-items-center rounded-[4px] bg-white p-1.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={data.logoUrl} alt="" className="size-full object-contain" />
+            </span>
+          ) : (
+            <span className="grid size-14 shrink-0 place-items-center border-[1.5px] text-[18px] font-semibold tracking-[0.04em]" style={{ borderColor: P.gold }}>
+              {company.initials}
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="text-[18px] font-semibold leading-tight">{company.name}</p>
+            {contact ? (
+              <p className="mt-0.5 text-[10px]" style={{ color: P.onBand }}>
+                {contact}
+              </p>
+            ) : null}
+            {data.showGstin && company.registration ? (
+              <p className="text-[10px]" style={{ color: P.onBand }}>
+                GSTIN {company.registration}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="ml-auto text-right">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em]" style={{ color: P.gold }}>
+            {data.title}
+          </p>
+          <p className="mt-1 text-[16px] font-semibold tabular-nums">{data.number ?? "On finalising"}</p>
+          <p className="mt-0.5 text-[10px]" style={{ color: P.onBand }}>
+            {W.issued} {fmtDateLong(data.billDate)}
+          </p>
+        </div>
+      </header>
+
+      <div className="px-5 pt-5 pb-6 sm:px-10 a4:px-10">
+        <section className="grid gap-4 sm:grid-cols-[44fr_56fr] a4:grid-cols-[44fr_56fr]">
+          <div>
+            <p className={kicker} style={{ color: P.gold }}>
+              {W.to}
+            </p>
+            {client ? (
+              <>
+                {team ? <p className="text-[13px] font-semibold">{details.bookingRef}</p> : null}
+                <p className={team ? "" : "text-[13px] font-semibold"}>{client.name}</p>
+                {client.address ? (
+                  <p className="whitespace-pre-line" style={{ color: P.muted }}>
+                    {client.address}
+                  </p>
+                ) : null}
+                {data.showGstin && client.registration ? <p style={{ color: P.muted }}>GSTIN {client.registration}</p> : null}
+              </>
+            ) : (
+              <p style={{ color: P.muted }}>The client&rsquo;s name appears here</p>
+            )}
+          </div>
+          {rows.length || details.eventName ? (
+            <div className="border-l-2 pl-3.5" style={{ borderColor: P.line }}>
+              <p className={kicker} style={{ color: P.gold }}>
+                {details.eventName ? `${W.stay} · ${details.eventName}` : W.stay}
+              </p>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5">
+                {rows.map(([label, value]) => (
+                  <div key={label} className="contents">
+                    <dt style={{ color: P.muted }}>{label}</dt>
+                    <dd className="text-right">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ) : null}
+        </section>
+
+        {data.notes ? <p className="mt-4 whitespace-pre-wrap">{data.notes}</p> : null}
+
+        <Heading>{W.charges}</Heading>
+        <div className="overflow-x-auto">
+          <table className={`${styles.charges} w-full border-collapse`}>
+            <thead>
+              <tr style={{ background: P.sand, color: P.navy }}>
+                <th className={`${th} text-left`}>Item</th>
+                <th className={`${th} text-right`}>Rate (₹)</th>
+                <th className={`${th} text-right`}>Qty</th>
+                <th className={`${th} text-right`}>Nights</th>
+                <th className={`${th} text-right`}>Amount (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.lines.length ? (
+                data.lines.map((l) => {
+                  const d = splitDescription(l, details);
+                  return (
+                    <tr key={l.key} className="border-b align-top" style={{ borderColor: P.line }}>
+                      <td className="px-2 py-1.5">
+                        <p>{d.name}</p>
+                        {d.details ? (
+                          <p className="text-[10px]" style={{ color: P.muted }}>
+                            {d.details}
+                          </p>
+                        ) : null}
+                        {d.stay ? (
+                          <p className="text-[10px]" style={{ color: P.muted }}>
+                            {d.stay}
+                          </p>
+                        ) : null}
+                      </td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{plain(l.rate)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{l.quantity}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{daysShown(l)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{plain(l.amount)}</td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={5} className="px-2 py-3" style={{ color: P.muted }}>
+                    Charges appear here as they are added.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="mt-2 flex justify-end">
+          <dl className="w-full max-w-[250px]">
+            {totalRows(data).map((r) =>
+              r.strong ? (
+                <div key={r.label} className="mt-1 flex justify-between border-t-2 px-2 pt-1.5 text-[14px] font-semibold" style={{ borderColor: P.navy, color: P.navy }}>
+                  <dt>Total</dt>
+                  <dd className="tabular-nums">{money(r.value)}</dd>
+                </div>
+              ) : (
+                <div key={r.label} className="flex justify-between px-2 py-0.5">
+                  <dt style={{ color: P.muted }}>{r.label}</dt>
+                  <dd className="tabular-nums">{money(r.value)}</dd>
+                </div>
+              ),
+            )}
+          </dl>
+        </div>
+        <p className="mt-2" style={{ color: P.muted }}>
+          {W.inWords}: <span style={{ color: P.ink }}>{amountInWords(Math.max(data.total, 0))}</span>
+        </p>
+
+        {schedule.length ? (
+          <section>
+            <Heading>{W.schedule}</Heading>
+            {plan.line ? <p className="mb-1.5">{plan.line}</p> : null}
+            <table className="w-full border-collapse">
+              <thead>
+                <tr style={{ background: P.sand, color: P.navy }}>
+                  <th className={`${th} w-[22%] text-left`}>{W.scheduleCols[0]}</th>
+                  <th className={`${th} w-[20%] text-right`}>{W.scheduleCols[1]}</th>
+                  <th className={`${th} pl-4 text-left`}>{W.scheduleCols[2]}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {plan.rows.map((r, i) => (
+                  <tr key={i} className="border-b align-top" style={{ borderColor: P.line }}>
+                    <td className="px-2 py-1.5 font-semibold">{bandInstalment(r.label)}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{r.amount > 0 ? plain(r.amount) : "-"}</td>
+                    <td className={`px-2 py-1.5 pl-4 ${r.state === "overdue" ? "font-semibold text-bad" : ""}`}>
+                      {r.state === "received" ? "✓ " : ""}
+                      {planWords(r)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+
+        {notes ? (
+          <section data-fixed-notes>
+            <Heading>{W.notesHeading}</Heading>
+            <ol className="list-decimal pl-4">
+              {notes.points.map((point) => (
+                <li key={point}>{point}</li>
+              ))}
+            </ol>
+          </section>
+        ) : null}
+        {company.terms ? (
+          <p className="mt-1.5 whitespace-pre-line" style={{ color: P.muted }}>
+            {company.terms}
+          </p>
+        ) : null}
+
+        <div className="mt-4 flex items-end justify-between gap-4">
+          <div>
+            {confirmed && notes ? <p className="mb-2.5">{notes.closing}</p> : null}
+            {bandSignOff(data).map((line, i) => (
+              <p key={i} className={i === 1 ? "font-semibold" : undefined} style={i === 2 ? { color: P.muted } : undefined}>
+                {line}
+              </p>
+            ))}
+          </div>
+          {data.stampUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={data.stampUrl} alt="" className="size-20 shrink-0 object-contain" />
+          ) : null}
+        </div>
+
+        <p className="mt-6 border-t pt-2 text-[9px]" style={{ borderColor: P.line, color: P.muted }}>
+          {W.footer}
+        </p>
+      </div>
+    </article>
+  );
+}

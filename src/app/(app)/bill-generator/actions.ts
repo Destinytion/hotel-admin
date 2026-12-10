@@ -448,6 +448,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
                 name: company.name,
                 initials: company.initials,
                 color: company.color,
+                docStyle: company.docStyle,
                 address: company.address,
                 registration: company.registration,
                 bankDetails: company.bankDetails,

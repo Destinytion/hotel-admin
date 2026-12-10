@@ -194,15 +194,18 @@ export function PageHeader({
   description,
   actions,
   back,
+  phone = true,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
   /** A back arrow on a phone, for a screen that hides the bottom bar. */
   back?: ReactNode;
+  /** False when the screen draws its own, shorter top on a phone. */
+  phone?: boolean;
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 md:px-6">
+    <header className={cx("flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 md:px-6", !phone && "max-md:hidden")}>
       {back ? <div className="-ml-2 self-center md:hidden">{back}</div> : null}
       <div className={cx("min-w-0", back ? "max-md:flex-1" : undefined)}>
         <h1 className="text-title font-semibold tracking-tight text-fg">

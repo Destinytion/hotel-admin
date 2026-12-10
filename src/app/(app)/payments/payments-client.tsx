@@ -3,7 +3,7 @@
 import { DateInput } from "@/components/date-input";
 import { useMemo, useState } from "react";
 import Link from "@/components/link";
-import { CaretRight } from "@phosphor-icons/react";
+import { CaretRight, Plus } from "@phosphor-icons/react";
 import {
   Button,
   CompanyChip,
@@ -21,6 +21,8 @@ import { ShareReceipt, receiptMessage } from "@/components/share";
 import { SidePanel } from "@/components/side-panel";
 import { byDateHeading, fmtDate, fmtDateLong, inr, round2 } from "@/lib/format";
 import { PaymentLine } from "@/components/payment-sheet";
+import { PhoneFilters, PillSelect } from "@/components/report-filters";
+import type { Range } from "@/lib/ranges";
 import { cancelPayment, recordAdvance } from "./actions";
 
 export type PaymentRow = {
@@ -101,7 +103,9 @@ export function PaymentsClient({
   clients,
   today,
   advanceFor,
+  advanceCompany,
   openAdvance,
+  filters,
 }: {
   rows: PaymentRow[];
   rangeLabel: string;
@@ -113,6 +117,10 @@ export function PaymentsClient({
   advanceFor: string;
   /** Opens the advance form straight away. */
   openAdvance: boolean;
+  /** The company an advance starts for: the one the list is showing, or picked in the phone's New list. */
+  advanceCompany?: string;
+  /** The dates and company the list covers, for the phone's filter pills. */
+  filters: { path: string; range: Range; companies: { id: string; name: string }[]; companyId: string };
 }) {
   const [client, setClient] = useState("");
   const [mode, setMode] = useState("");
@@ -182,20 +190,75 @@ export function PaymentsClient({
       ))
     );
 
+  const openAdvanceForm = () => {
+    setCreated(null);
+    setForm({ clientId: "" });
+  };
+
   const advanceButton = (
-    <Button
-      variant="primary"
-      onClick={() => {
-        setCreated(null);
-        setForm({ clientId: "" });
-      }}
-    >
+    <Button variant="primary" onClick={() => openAdvanceForm()}>
       Record advance
     </Button>
   );
 
   return (
     <div className="space-y-4 px-4 pb-6 md:px-6">
+      {/* Phone: a short top. The title with + Advance, every filter as a pill in one row, the totals in one line. */}
+      <div data-phone-top className="space-y-2.5 pt-3 md:hidden">
+        <div className="flex items-center justify-between gap-3">
+          <p role="heading" aria-level={1} className="text-title font-semibold tracking-tight text-fg">
+            Payments
+          </p>
+          <button
+            type="button"
+            data-phone-advance
+            onClick={openAdvanceForm}
+            className="inline-flex h-9 items-center gap-1 rounded-full bg-ink pr-3.5 pl-3 text-ui font-semibold text-on-ink active:opacity-85"
+          >
+            <Plus size={14} weight="bold" aria-hidden />
+            Advance
+          </button>
+        </div>
+        <PhoneFilters {...filters}>
+          {rows.length ? (
+            <>
+              <PillSelect
+                name="Show client"
+                label={client || "All clients"}
+                value={client}
+                set={Boolean(client)}
+                options={[{ value: "", label: "All clients" }, ...clientNames.map((c) => ({ value: c, label: c }))]}
+                onChange={setClient}
+              />
+              <PillSelect
+                name="Show type"
+                label={type ? (TYPES.find((t) => t.key === type)?.label ?? "All types") : "All types"}
+                value={type}
+                set={Boolean(type)}
+                options={TYPES.map((t) => ({ value: t.key, label: t.label }))}
+                onChange={setType}
+              />
+              {modes.length > 1 ? (
+                <PillSelect
+                  name="Show how it was paid"
+                  label={mode || "Any method"}
+                  value={mode}
+                  set={Boolean(mode)}
+                  options={[{ value: "", label: "Any method" }, ...modes.map((m) => ({ value: m, label: m }))]}
+                  onChange={setMode}
+                />
+              ) : null}
+            </>
+          ) : null}
+        </PhoneFilters>
+        {rows.length ? (
+          <p className="pt-1 text-body text-fg-2 tabular-nums">
+            <span className="text-[17px] font-semibold text-fg">{inr(Math.round(total))}</span> received · {counted.length}{" "}
+            {counted.length === 1 ? "payment" : "payments"}
+          </p>
+        ) : null}
+      </div>
+
       {created ? (
         <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-ok-soft px-3 py-2 text-body text-fg">
           Advance recorded with receipt {created.receiptNumber}.
@@ -210,21 +273,17 @@ export function PaymentsClient({
             Payments on bills are recorded on each bill with Record payment. Money taken before a bill exists is an
             advance. Pick other dates above to see earlier payments.
           </p>
-          <div className="mt-4 flex justify-center">{advanceButton}</div>
+          <div className="mt-4 flex justify-center max-md:hidden">{advanceButton}</div>
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            {/* Phone: one card, under the filters, in whole rupees. */}
-            <dl className="flex gap-6 tabular-nums max-md:order-last max-md:grid max-md:w-full max-md:grid-cols-2 max-md:gap-0 max-md:divide-x max-md:divide-line max-md:rounded-[14px] max-md:border max-md:border-line max-md:bg-surface max-md:[&>div]:px-3.5 max-md:[&>div]:py-2.5">
+          {/* Wide screens: the totals, then the filters and Record advance. A phone has its own short top, above. */}
+          <div className="flex flex-wrap items-end justify-between gap-4 max-md:hidden">
+            <dl className="flex gap-6 tabular-nums">
               <div>
-                <dt className="text-ui text-fg-3">
-                  <span className="max-md:hidden">Received, {rangeLabel.toLowerCase()}</span>
-                  <span className="md:hidden">Received</span>
-                </dt>
+                <dt className="text-ui text-fg-3">Received, {rangeLabel.toLowerCase()}</dt>
                 <dd data-total className="text-title font-semibold tracking-tight text-fg">
-                  <span className="max-md:hidden">{inr(total)}</span>
-                  <span className="md:hidden">{inr(Math.round(total))}</span>
+                  {inr(total)}
                 </dd>
               </div>
               <div>
@@ -232,7 +291,7 @@ export function PaymentsClient({
                 <dd className="text-title font-semibold tracking-tight text-fg">{counted.length}</dd>
               </div>
             </dl>
-            <div data-filter-chips className="flex flex-wrap items-center gap-3 max-md:w-full max-md:flex-nowrap max-md:gap-2 max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&>*]:shrink-0 max-md:[&>select]:h-10 max-md:[&>select]:w-auto max-md:[&>select]:rounded-full">
+            <div data-filter-chips className="flex flex-wrap items-center gap-3">
               <Select aria-label="Client" value={client} onChange={(e) => setClient(e.target.value)} className="sm:w-52">
                 <option value="">All clients</option>
                 {clientNames.map((c) => (
@@ -252,12 +311,9 @@ export function PaymentsClient({
                   <option key={m}>{m}</option>
                 ))}
               </Select>
-              {/* Wide screens: at the end of the filters. On a phone that row slides sideways, which would hide it. */}
-              <span className="contents max-md:hidden">{advanceButton}</span>
+              {advanceButton}
             </div>
           </div>
-          {/* Phone: a full-width button of its own, under the filters. */}
-          <div data-phone-advance className="md:hidden [&>button]:h-12 [&>button]:w-full [&>button]:text-[16px]">{advanceButton}</div>
 
           <ReportTable
             id="payments"
@@ -371,6 +427,7 @@ export function PaymentsClient({
           clients={clients}
           today={today}
           initialClientId={form.clientId}
+          initialCompanyId={advanceCompany}
           onClose={() => setForm(null)}
           onSaved={(saved) => {
             setForm(null);
@@ -387,6 +444,7 @@ function AdvanceForm({
   clients,
   today,
   initialClientId,
+  initialCompanyId,
   onClose,
   onSaved,
 }: {
@@ -394,10 +452,13 @@ function AdvanceForm({
   clients: { id: string; name: string }[];
   today: string;
   initialClientId: string;
+  initialCompanyId?: string;
   onClose: () => void;
   onSaved: (saved: { id: string; receiptNumber: string }) => void;
 }) {
-  const [companyId, setCompanyId] = useState(companies[0]?.id ?? "");
+  const [companyId, setCompanyId] = useState(
+    companies.some((c) => c.id === initialCompanyId) ? (initialCompanyId as string) : (companies[0]?.id ?? ""),
+  );
   const [clientId, setClientId] = useState(initialClientId);
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState(MODES[0]);

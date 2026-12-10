@@ -57,6 +57,7 @@ export async function loadBillDoc(ex: Executor, billId: string) {
     name: snap?.company?.name ?? company.name,
     initials: snap?.company?.initials ?? company.initials,
     color: snap?.company?.color ?? company.color,
+    docStyle: snap?.company?.docStyle ?? company.docStyle,
     address: snap?.company?.address ?? company.address,
     registration: snap?.company?.registration ?? company.registration,
     email: snap?.company?.email ?? company.email,

@@ -78,6 +78,13 @@
       "when": 1796150291177,
       "tag": "0010_payments_on_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796923980934,
+      "tag": "0011_doc_style",
+      "breakpoints": true
     }
   ]
 }

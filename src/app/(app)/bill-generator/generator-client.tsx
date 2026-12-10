@@ -42,7 +42,8 @@ import {
   type Layout,
   type ScheduleRow,
 } from "@/lib/bill-document";
-import { addDays, fmtDate, inr, isISODate, round2 } from "@/lib/format";
+import { addDays, fmtDate, inr, isISODate, round2, shortCompanyName } from "@/lib/format";
+import { BAND_QUOTATION_NOTE, quotationNote } from "@/lib/doc-styles";
 import type { StayAvailability } from "@/server/availability";
 import { checkAvailability, deleteDraft, saveBill } from "./actions";
 import { CityPicker, placeForCity } from "./city-picker";
@@ -53,6 +54,7 @@ export type Options = {
     name: string;
     initials: string;
     color: string;
+    docStyle: string;
     address: string;
     registration: string;
     email: string;
@@ -185,6 +187,8 @@ type Props = {
   initialClientId: string;
   /** A new bill can start in a given format, for example from Home's "New quotation". */
   initialLayout?: Layout | null;
+  /** The company a new bill starts for, when one was picked before coming here. */
+  initialCompanyId?: string;
   description: string;
 };
 
@@ -201,7 +205,7 @@ export function GeneratorClient(props: Props) {
     bill: a new form that saved itself as a draft is still the same form, with
     what is being typed in it, so it carries on (it "adopted" that draft).
   */
-  const identity = props.draft?.id ?? `new-${props.initialClientId}-${props.initialLayout ?? ""}`;
+  const identity = props.draft?.id ?? `new-${props.initialClientId}-${props.initialLayout ?? ""}-${props.initialCompanyId ?? ""}`;
   const [shown, setShown] = useState(identity);
   const [adopted, setAdopted] = useState("");
   if (identity !== shown) {
@@ -220,6 +224,7 @@ function GeneratorForm({
   today,
   initialClientId,
   initialLayout,
+  initialCompanyId,
   description,
   onLoadLatest,
   onAdopt,
@@ -229,7 +234,8 @@ function GeneratorForm({
   const requestNo = useRef<Record<number, number>>({});
   const wantPrice = useRef<Record<number, boolean>>({});
 
-  const firstCompany = options.companies.find((c) => c.id === draft?.companyId) ?? options.companies[0];
+  const firstCompany =
+    options.companies.find((c) => c.id === (draft?.companyId ?? initialCompanyId)) ?? options.companies[0];
   const [view, setView] = useState<"edit" | "preview">("edit");
   // On a phone a charge or instalment just added opens at once, ready to fill in.
   const [freshLine, setFreshLine] = useState<number | null>(null);
@@ -272,7 +278,7 @@ function GeneratorForm({
     draft?.details ??
       (startsAsQuote ? { ...emptyDetails(), signName: options.myName, signPhone: firstCompany.phone } : emptyDetails()),
   );
-  const [notes, setNotes] = useState(draft?.notes ?? (startsAsQuote ? QUOTATION_NOTE : ""));
+  const [notes, setNotes] = useState(draft?.notes ?? (startsAsQuote ? quotationNote(firstCompany.docStyle) : ""));
   const [schedule, setSchedule] = useState<ScheduleRow[]>(draft?.schedule ?? (startsAsQuote ? defaultSchedule() : []));
   const [lines, setLines] = useState<Line[]>(draft?.lines ?? []);
   const [availability, setAvailability] = useState<Record<number, StayAvailability | undefined>>(
@@ -328,13 +334,15 @@ function GeneratorForm({
     quotation's letter, schedule and sign-off.
     Leaving it takes back only what was never edited.
   */
+  /** The letter has not been typed in: empty, or one of the letters a quotation starts with. */
+  const letterUntouched = (text: string) =>
+    !text.trim() || text === QUOTATION_NOTE || text === BAND_QUOTATION_NOTE || text === OLD_QUOTATION_NOTE;
+
   function changeFormat(id: string) {
     touch();
     setFormatId(id);
     const next = company.formats.find((f) => f.id === id)?.layout;
-    const starter: Partial<Record<Layout, string>> = { quotation: QUOTATION_NOTE };
-    const untouched = !notes.trim() || Object.values(starter).includes(notes) || notes === OLD_QUOTATION_NOTE;
-    if (untouched) setNotes(next ? (starter[next] ?? "") : "");
+    if (letterUntouched(notes)) setNotes(next === "quotation" ? quotationNote(company.docStyle) : "");
     if (next === "quotation") {
       if (!schedule.length) setSchedule(defaultSchedule());
       setDetails((d) => ({
@@ -382,6 +390,9 @@ function GeneratorForm({
     // Keep the same kind of format when switching company, by name.
     const same = next.formats.find((f) => f.name === format?.name);
     setFormatId((same ?? next.formats[0])?.id ?? "");
+    // Each company's quotation starts with its own letter, unless one was typed.
+    const nextLayout = (same ?? next.formats[0])?.layout;
+    if (nextLayout === "quotation" && letterUntouched(notes)) setNotes(quotationNote(next.docStyle));
   }
 
   const patchLine = (id: number, patch: Partial<Line>) =>
@@ -892,7 +903,14 @@ function GeneratorForm({
             ) : null}
 
             {/* 1. Which bill */}
-            <PhoneSheet card title="Format and date" line={format?.name ?? "Pick a format"} sub={isISODate(billDate) ? `Dated ${fmtDate(billDate)}` : "No date"} bodyClassName="md:contents">
+            {/* With more than one company, the card says which one the bill is from, so an AN Tours quotation is never mistaken for a Destinytion one. */}
+            <PhoneSheet
+              card
+              title={options.companies.length > 1 ? "Company, format and date" : "Format and date"}
+              line={format?.name ?? "Pick a format"}
+              sub={[options.companies.length > 1 ? shortCompanyName(company.name) : "", isISODate(billDate) ? `Dated ${fmtDate(billDate)}` : "No date"].filter(Boolean).join(" · ")}
+              bodyClassName="md:contents"
+            >
             <div className="grid gap-4 sm:grid-cols-3">
               {options.companies.length > 1 ? (
                 <Field label="Bill from" htmlFor="company" className="sm:col-span-3">

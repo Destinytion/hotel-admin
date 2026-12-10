@@ -130,6 +130,9 @@ export const companies = pgTable("companies", {
   name: text("name").notNull(),
   initials: text("initials").notNull(),
   color: text("color").notNull().default("#2f6f6a"),
+  // How its documents look: "classic" (teal, white letterhead) or "band" (navy band across the top).
+  // Two companies run by the same people can then send papers that do not look alike.
+  docStyle: text("doc_style").notNull().default("classic"),
   address: text("address").notNull().default(""),
   registration: text("registration").notNull().default(""),
   bankDetails: text("bank_details").notNull().default(""),
