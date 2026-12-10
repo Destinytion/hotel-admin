@@ -171,6 +171,10 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   const [companies, setCompanies] = useState<MenuCompany[]>([]);
   const [companyId, setCompanyId] = useState("");
   const pickedCompany = companies.find((c) => c.id === companyId);
+  const docsFor = (c: MenuCompany | undefined) => NEW_DOCS.filter((item) => !c || c.layouts.includes(item.layout));
+  const shownDocs = docsFor(pickedCompany);
+  // Empty places for the tiles another company has, so the list keeps its height when switching.
+  const spareTiles = Math.max(0, ...companies.map((c) => docsFor(c).length)) - shownDocs.length;
   const openNew = () => {
     setOpen((o) => (o === "new" ? null : "new"));
     void myDrafts().then((result) => {
@@ -277,7 +281,7 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
             ) : null}
             <ul className="grid grid-cols-2 gap-2 px-4">
               {/* Only the documents the picked company has switched on (AN Tours: quotation and Non-GST bill). */}
-              {NEW_DOCS.filter((item) => !pickedCompany || pickedCompany.layouts.includes(item.layout)).map((item) => (
+              {shownDocs.map((item) => (
                 <li key={item.href}>
                   <Link href={forCompany(item.href)} replace onClick={go} className="block rounded-[12px] border border-line p-2.5 active:bg-sunken">
                     <span aria-hidden className={cx("grid size-8 place-items-center rounded-[9px]", item.tone)}>
@@ -286,6 +290,16 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
                     <span className="mt-2 block text-[15px] font-semibold leading-tight text-fg">{item.label}</span>
                     <span className="mt-0.5 block text-ui leading-snug text-fg-2">{item.hint}</span>
                   </Link>
+                </li>
+              ))}
+              {/* Invisible copies of a tile: they hold the room without being seen or reached. */}
+              {Array.from({ length: spareTiles }, (_, i) => (
+                <li key={`spare-${i}`} aria-hidden className="invisible">
+                  <span className="block rounded-[12px] border border-line p-2.5">
+                    <span className="grid size-8" />
+                    <span className="mt-2 block text-[15px] font-semibold leading-tight">&nbsp;</span>
+                    <span className="mt-0.5 block text-ui leading-snug">&nbsp;</span>
+                  </span>
                 </li>
               ))}
             </ul>
