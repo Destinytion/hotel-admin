@@ -181,6 +181,14 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
+  // iPhone Safari (iOS 26) can leave fixed bars a little out of place after the keyboard closes,
+  // until the page is scrolled again. A zero-distance scroll once typing ends puts them back.
+  useEffect(() => {
+    const settle = () => requestAnimationFrame(() => window.scrollTo(window.scrollX, window.scrollY));
+    document.addEventListener("focusout", settle);
+    return () => document.removeEventListener("focusout", settle);
+  }, []);
+
   // Back closes the list that is open, instead of leaving the screen under it.
   useBackCloses(open !== null, () => setOpen(null));
   // A link in an open list takes the list's place in the history, so Back from the new screen returns here.
@@ -198,12 +206,14 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
   return (
     <>
       {open === "new" ? (
-        <div className="fixed inset-0 z-20 md:hidden print:hidden">
-          <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="absolute inset-0 bg-[rgb(0_0_0/0.45)]" />
+        <div className="md:hidden print:hidden">
+          {/* Runs on below the screen: when a phone browser hides its address bar the screen grows, and the shade still has to reach the bar. */}
+          <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="fixed inset-x-0 top-0 -bottom-40 z-20 bg-[rgb(0_0_0/0.45)]" />
           <nav
             id="new-menu"
             aria-label="New"
-            className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
+            // Pinned to the screen itself, like the bar, so it sits right on top of the bar whatever the address bar is doing.
+            className="fixed inset-x-0 bottom-(--tabbar-h) z-20 max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
           >
             {/* The list opens upward from the bar, so these arriving a moment later do not move the rows under them. */}
             {drafts.length ? (
@@ -238,12 +248,14 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
         </div>
       ) : null}
       {open === "more" ? (
-        <div className="fixed inset-0 z-20 md:hidden print:hidden">
-          <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="absolute inset-0 bg-[rgb(0_0_0/0.45)]" />
+        <div className="md:hidden print:hidden">
+          {/* Runs on below the screen: when a phone browser hides its address bar the screen grows, and the shade still has to reach the bar. */}
+          <button type="button" aria-label="Close" onClick={() => setOpen(null)} className="fixed inset-x-0 top-0 -bottom-40 z-20 bg-[rgb(0_0_0/0.45)]" />
           <nav
             id="more-menu"
             aria-label="More"
-            className="absolute inset-x-0 bottom-(--tabbar-h) max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
+            // Pinned to the screen itself, like the bar, so it sits right on top of the bar whatever the address bar is doing.
+            className="fixed inset-x-0 bottom-(--tabbar-h) z-20 max-h-[70dvh] overflow-auto rounded-t-[18px] border-t border-line bg-surface pb-2 shadow-lg"
           >
             <ul className="divide-y divide-line">
               {more.map((item) => {
@@ -284,7 +296,9 @@ export function MobileTabs({ inventory = false }: { inventory?: boolean }) {
       ) : null}
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 grid h-(--tabbar-h) grid-cols-5 border-t border-line bg-canvas pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
+        // The after: strip carries the bar's colour on below it. iPhone Safari (iOS 26) lifts fixed
+        // bars while its address bar shrinks during a scroll; the strip keeps the page from showing under it.
+        className="fixed inset-x-0 bottom-0 z-20 grid h-(--tabbar-h) grid-cols-5 border-t border-line bg-canvas pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-40 after:bg-canvas after:content-[''] md:hidden print:hidden"
       >
         {tabs.map((item, i) => {
           const Icon = item.icon;

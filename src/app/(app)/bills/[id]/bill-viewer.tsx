@@ -46,7 +46,7 @@ export function BillViewer({ title, pdf, filename, children }: { title: string; 
       </button>
       {open
         ? createPortal(
-            <div role="dialog" aria-modal="true" aria-label={title} data-bill-viewer className="fixed inset-0 z-[70] flex flex-col bg-canvas md:hidden print:hidden">
+            <div role="dialog" aria-modal="true" aria-label={title} data-bill-viewer className="fixed inset-x-0 top-0 z-[70] flex h-dvh flex-col bg-canvas md:hidden print:hidden">
               <div className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface px-1.5 pt-[env(safe-area-inset-top)]">
                 <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="grid size-11 place-items-center rounded-lg text-fg active:bg-sunken">
                   <X size={20} />
