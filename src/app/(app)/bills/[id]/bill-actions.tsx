@@ -6,12 +6,16 @@ import { useRouter } from "next/navigation";
 import { Button, ErrorText, Field, Input, Select, cx } from "@/components/ui";
 import { Menu, menuItem } from "@/components/menu";
 import { SidePanel } from "@/components/side-panel";
-import { ShareFile, receiptMessage, whatsappUrl } from "@/components/share";
-import { DownloadSimple, Eye, FileDoc, Printer, ShareNetwork, WhatsappLogo } from "@phosphor-icons/react";
-import { inr } from "@/lib/format";
+import { ShareFile, confirmationMessage, receiptMessage, whatsappUrl } from "@/components/share";
+import { DownloadSimple, Eye, FileDoc, Plus, Printer, ShareNetwork, Trash, WhatsappLogo } from "@phosphor-icons/react";
+import type { ScheduleRow } from "@/lib/bill-document";
+import { inr, round2 } from "@/lib/format";
 import { cancelBill, copyToDraft, recordPayment, reviseDocument } from "../actions";
 
 const MODES = ["Bank transfer", "UPI", "Cash", "Card", "Cheque"];
+
+/** "2nd", "3rd", "4th"... for naming instalments. */
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
 
 export function BillActions({
   billId,
@@ -31,6 +35,8 @@ export function BillActions({
   confirmation,
   client,
   company,
+  booking,
+  canAddPlan = false,
   layout = "header",
   stayOver = false,
   viewer,
@@ -51,6 +57,10 @@ export function BillActions({
   /** Names for the receipt's message. */
   client: string;
   company: string;
+  /** A quotation: for sending the confirmation a payment makes. */
+  booking?: { fileBase: string; greeting: string; number: string; total: number };
+  /** A quotation with no payment plan yet: Record payment offers to add one with the payment. */
+  canAddPlan?: boolean;
   /** Quotation: instalments still to be paid, to pick from; picking one fills in its amount. */
   instalments: { label: string; remaining: number }[];
   /** A proforma becomes a GST invoice and a quotation a Non-GST invoice, in one click. */
@@ -83,19 +93,64 @@ export function BillActions({
   const [reference, setReference] = useState("");
   // Which instalment this is, on a quotation; printed on the receipt.
   const [instalment, setInstalment] = useState(instalments[0]?.label ?? "");
+  // The payment plan agreed with this payment (a quotation without one): the rows after the first.
+  // The first row is the money in so far, this payment included, and is not typed.
+  const [withPlan, setWithPlan] = useState(false);
+  const [planRows, setPlanRows] = useState<ScheduleRow[]>([]);
+  // Until the 2nd instalment's amount is typed, it follows the balance as the amount received changes.
+  const [restTyped, setRestTyped] = useState(false);
+  const total = booking?.total ?? 0;
+  const before = round2(total - outstanding);
+  const firstRow: ScheduleRow = { label: "Advance", amount: round2(before + (Number(amount) || 0)), due: "", dueOn: paidOn };
+  const planned = round2(firstRow.amount + planRows.reduce((sum, r) => sum + (r.amount || 0), 0));
+  const planGap = round2(total - planned);
+  const showPlan = canAddPlan && Boolean(booking) && !instalments.length;
+  function setPlanRow(i: number, patch: Partial<ScheduleRow>) {
+    if (i === 0 && "amount" in patch) setRestTyped(true);
+    setPlanRows((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  }
+  function changeAmount(value: string) {
+    setAmount(value);
+    // The 2nd instalment keeps taking the rest, until it is typed over.
+    if (withPlan && !restTyped && planRows.length === 1) {
+      setPlanRows((rows) => [{ ...rows[0], amount: Math.max(round2(total - before - (Number(value) || 0)), 0) }]);
+    }
+  }
+  function togglePlan(on: boolean) {
+    setWithPlan(on);
+    if (on && !planRows.length) {
+      setRestTyped(false);
+      setPlanRows([{ label: "2nd Installment", amount: Math.max(round2(total - before - (Number(amount) || 0)), 0), due: "", dueOn: "" }]);
+    }
+  }
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   // The payment just saved: the panel then offers to send its receipt (and the booking confirmation).
-  const [saved, setSaved] = useState<{ id: string; receiptNumber: string; amount: number; paidOn: string } | null>(null);
+  const [saved, setSaved] = useState<{
+    id: string;
+    receiptNumber: string;
+    amount: number;
+    paidOn: string;
+    confirmation: { no: number; received: number } | null;
+  } | null>(null);
 
   async function pay(event: React.FormEvent) {
     event.preventDefault();
     setPending(true);
     setError("");
-    const result = await recordPayment({ billId, amount: Number(amount), mode, paidOn, reference, notes: instalments.length ? instalment : "" });
+    const plan = showPlan && withPlan ? [firstRow, ...planRows] : undefined;
+    const result = await recordPayment({
+      billId,
+      amount: Number(amount),
+      mode,
+      paidOn,
+      reference,
+      notes: instalments.length ? instalment : plan ? "Advance" : "",
+      schedule: plan,
+    });
     setPending(false);
     if (!result.ok) return setError(result.error);
-    setSaved({ id: result.data.id, receiptNumber: result.data.receiptNumber, amount: Number(amount), paidOn });
+    setSaved({ id: result.data.id, receiptNumber: result.data.receiptNumber, amount: Number(amount), paidOn, confirmation: result.data.confirmation });
     setReference("");
   }
   function closePayment() {
@@ -108,6 +163,9 @@ export function BillActions({
     // On a quotation, the next instalment and its amount; otherwise what is outstanding.
     setInstalment(instalments[0]?.label ?? "");
     setAmount(String(instalments[0]?.remaining ?? outstanding));
+    setWithPlan(false);
+    setPlanRows([]);
+    setRestTyped(false);
     setPaying(true);
   }
 
@@ -159,17 +217,50 @@ paying && saved ? (
     >
       <div data-payment-saved className="flex flex-col gap-3 p-4 md:p-5">
         <p className="text-body text-fg">
-          {inr(saved.amount)} received.{confirmation ? " Booking confirmed." : ""}
+          {inr(saved.amount)} received.
+          {confirmation && booking && saved.confirmation ? (
+            <>
+              {" "}
+              {round2(booking.total - saved.confirmation.received) > 0.004 ? (
+                <>
+                  Balance now <span className="font-semibold text-warn">{inr(round2(booking.total - saved.confirmation.received))}</span>.
+                </>
+              ) : (
+                "Fully paid."
+              )}{" "}
+              Confirmation {saved.confirmation.no} is ready.
+            </>
+          ) : null}
         </p>
-        {confirmation ? (
-          <ShareFile
-            url={`/api/bills/${billId}?as=pdf`}
-            filename={pdfName}
-            phone={phone}
-            text={message}
-            label="Send confirmation"
-            className="w-full"
-          />
+        {confirmation && booking && saved.confirmation ? (
+          <>
+            <ShareFile
+              url={`/api/bills/${billId}?as=pdf&payment=${saved.id}`}
+              filename={`${booking.fileBase} (${saved.confirmation.no}).pdf`}
+              phone={phone}
+              text={confirmationMessage({
+                greeting: booking.greeting,
+                company,
+                number: booking.number,
+                no: saved.confirmation.no,
+                amount: saved.amount,
+                received: saved.confirmation.received,
+                total: booking.total,
+              })}
+              label={`Send Confirmation ${saved.confirmation.no}`}
+              className="w-full border-ok! bg-ok! text-on-ink!"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <a href={`/api/bills/${billId}?as=pdf&payment=${saved.id}`} download className="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-body font-medium text-fg hover:bg-sunken md:h-9">
+                <DownloadSimple size={16} />
+                PDF
+              </a>
+              <a href={`/api/bills/${billId}?as=docx&payment=${saved.id}`} download className="inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-line bg-surface text-body font-medium text-fg hover:bg-sunken md:h-9">
+                <FileDoc size={16} />
+                Word
+              </a>
+            </div>
+          </>
         ) : null}
         <ShareFile
           url={`/api/receipts/${saved.id}`}
@@ -189,8 +280,8 @@ paying && saved ? (
       footer={
         <>
           <Button onClick={closePayment}>Cancel</Button>
-          <Button variant="primary" type="submit" form="payment-form" disabled={pending}>
-            {pending ? "Saving" : "Save payment"}
+          <Button variant="primary" type="submit" form="payment-form" disabled={pending || (showPlan && withPlan && Math.abs(planGap) > 0.004)}>
+            {pending ? "Saving" : showPlan && withPlan ? "Save payment and plan" : "Save payment"}
           </Button>
         </>
       }
@@ -225,7 +316,7 @@ paying && saved ? (
             inputMode="decimal"
             value={amount}
             autoFocus
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => changeAmount(e.target.value)}
             className="tabular-nums"
           />
         </Field>
@@ -242,6 +333,115 @@ paying && saved ? (
         <Field label="Reference" htmlFor="pay-ref" hint="Optional. UTR, cheque number or similar.">
           <Input id="pay-ref" value={reference} onChange={(e) => setReference(e.target.value)} />
         </Field>
+        {showPlan ? (
+          <div data-plan-offer className="flex flex-col gap-3">
+            <label
+              className={cx(
+                "flex cursor-pointer items-start gap-3 rounded-[12px] border bg-surface p-3",
+                withPlan ? "border-accent" : "border-line",
+              )}
+            >
+              <input
+                type="checkbox"
+                id="pay-with-plan"
+                checked={withPlan}
+                onChange={(e) => togglePlan(e.target.checked)}
+                className="mt-0.5 size-4 accent-ink"
+              />
+              <span>
+                <span className="block text-body font-medium text-fg">Add payment plan</span>
+                <span className="block text-ui text-fg-3">
+                  Split the remaining {inr(Math.max(round2(total - firstRow.amount), 0))} into instalments
+                </span>
+              </span>
+            </label>
+            {withPlan ? (
+              <div className="flex flex-col gap-3">
+                {/* This payment (and anything in before it): filled in, not typed. */}
+                <div
+                  data-pay-plan-first
+                  className="flex items-center justify-between rounded-[12px] border border-line bg-sunken px-3 py-2.5 text-body"
+                >
+                  <span className="text-fg-2">Advance · {inr(firstRow.amount)}</span>
+                  <span className="rounded-full bg-ok-soft px-2 py-0.5 text-ui font-semibold text-ok">Received</span>
+                </div>
+                {planRows.map((r, i) => (
+                  <div key={i} data-pay-plan-row className="flex flex-col gap-3 rounded-[12px] border border-line p-3">
+                    <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
+                      <Field label="Instalment" htmlFor={`pay-plan-${i}-label`}>
+                        <Input id={`pay-plan-${i}-label`} value={r.label} onChange={(e) => setPlanRow(i, { label: e.target.value })} />
+                      </Field>
+                      <Field label="Amount" htmlFor={`pay-plan-${i}-amount`}>
+                        <Input
+                          id={`pay-plan-${i}-amount`}
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          inputMode="decimal"
+                          value={r.amount || ""}
+                          placeholder="0"
+                          onChange={(e) => setPlanRow(i, { amount: Number(e.target.value) || 0 })}
+                          className="tabular-nums"
+                        />
+                      </Field>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Field label="Due date" htmlFor={`pay-plan-${i}-date`}>
+                        <DateInput
+                          id={`pay-plan-${i}-date`}
+                          clearLabel="Clear due date"
+                          value={r.dueOn}
+                          onValueChange={(value) => setPlanRow(i, { dueOn: value })}
+                        />
+                      </Field>
+                      <Field label="Or in words" htmlFor={`pay-plan-${i}-due`}>
+                        <Input id={`pay-plan-${i}-due`} placeholder="At check-in" value={r.due} onChange={(e) => setPlanRow(i, { due: e.target.value })} />
+                      </Field>
+                    </div>
+                    {planRows.length > 1 ? (
+                      <Button
+                        variant="ghost"
+                        className="self-start text-fg-3"
+                        onClick={() => {
+                          setRestTyped(true);
+                          setPlanRows((rows) => rows.filter((_, j) => j !== i));
+                        }}
+                      >
+                        <Trash size={16} />
+                        Remove
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+                <Button
+                  onClick={() => {
+                    setRestTyped(true);
+                    // A new instalment starts with whatever is still not planned.
+                    setPlanRows((rows) => [
+                      ...rows,
+                      { label: `${ordinal(rows.length + 2)} Installment`, amount: Math.max(planGap, 0), due: "", dueOn: "" },
+                    ]);
+                  }}
+                >
+                  <Plus size={16} weight="bold" />
+                  Add instalment
+                </Button>
+                <p data-pay-plan-total className="flex justify-between gap-2 text-ui text-fg-2">
+                  <span>
+                    Plan total {inr(planned)} of {inr(total)}
+                  </span>
+                  {Math.abs(planGap) <= 0.004 ? (
+                    <span className="font-semibold text-ok">Matches</span>
+                  ) : planGap > 0 ? (
+                    <span className="font-semibold text-bad">{inr(planGap)} not planned</span>
+                  ) : (
+                    <span className="font-semibold text-bad">{inr(-planGap)} too much</span>
+                  )}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <ErrorText>{error}</ErrorText>
       </form>
     </SidePanel>

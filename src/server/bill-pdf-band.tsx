@@ -4,6 +4,10 @@ import {
   gstTable,
   gstinLine,
   isBookingConfirmation,
+  discountColumn,
+  discountedRateOf,
+  confirmationLine,
+  paymentsReceived,
   planSummary,
   planWords,
   rateFirst,
@@ -77,7 +81,9 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
   const notes = bandNotes(doc);
   const schedule = quote ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
-  const cols = bandColumns(layout);
+  const received = paymentsReceived(doc);
+  const confirmation = confirmationLine(doc);
+  const cols = bandColumns(layout, discountColumn(doc));
   const contact = [company.address, company.phone, company.email].filter((v) => v.trim()).join("  ·  ");
   const team = teamAboveClient(layout, details);
 
@@ -113,6 +119,7 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
             <Text style={[s.muted, { fontSize: 8, marginTop: 3 }]}>
               {W.issued} {fmtDateLong(doc.billDate)}
             </Text>
+            {confirmation ? <Text style={[s.strong, { fontSize: 8.5, marginTop: 2, color: CHAR }]}>Confirmation {confirmation}</Text> : null}
           </View>
         </View>
 
@@ -157,6 +164,8 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
 
         {/* Charges */}
         <Heading>{W.charges}</Heading>
+        {/* The headings repeat only on the pages the table runs onto, not on a later page of notes. */}
+        <View>
         <View fixed style={[s.row, s.th]}>
           {cols.map((c) => (
             <Text key={c.key} style={[s.cell, { width: `${c.width}%` }, c.right ? s.right : {}]}>
@@ -166,7 +175,7 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
         </View>
         {doc.lines.map((l, i) => {
           const d = splitDescription(l, details);
-          const value = { sno: String(i + 1), rate: plain(l.rate), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
+          const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
           return (
             <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]} wrap={false}>
               {cols.map((c) =>
@@ -185,6 +194,7 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
             </View>
           );
         })}
+        </View>
 
         {/* GST table, totals and the amount in words, kept together. */}
         <View wrap={false}>
@@ -251,6 +261,35 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
                 </Text>
               </View>
             ))}
+          </View>
+        ) : null}
+
+        {/* A booking confirmation: the payments received up to this one, and what is left. */}
+        {received ? (
+          <View wrap={false}>
+            <Heading>{W.received}</Heading>
+            <View style={[s.row, s.th]}>
+              <Text style={[s.cell, { width: "8%" }]}>#</Text>
+              <Text style={[s.cell, { width: "22%" }]}>Date</Text>
+              <Text style={[s.cell, { width: "50%" }]}>Paid by</Text>
+              <Text style={[s.cell, s.right, { width: "20%" }]}>Amount (₹)</Text>
+            </View>
+            {received.rows.map((r) => (
+              <View key={r.no} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]}>
+                <Text style={[s.cell, { width: "8%" }]}>{r.no}</Text>
+                <Text style={[s.cell, { width: "22%" }]}>{r.date}</Text>
+                <Text style={[s.cell, { width: "50%" }]}>{r.by || "-"}</Text>
+                <Text style={[s.cell, s.right, { width: "20%" }]}>{plain(r.amount)}</Text>
+              </View>
+            ))}
+            <View style={s.row}>
+              <Text style={[s.cell, s.right, { width: "80%" }]}>Total received</Text>
+              <Text style={[s.cell, s.right, s.strong, { width: "20%" }]}>{plain(received.received)}</Text>
+            </View>
+            <View style={[s.row, { borderTopWidth: 1.5, borderTopColor: CHAR }]}>
+              <Text style={[s.cell, s.right, s.strong, { width: "80%" }]}>{received.balanceLabel}</Text>
+              <Text style={[s.cell, s.right, s.strong, { width: "20%", fontSize: 10 }]}>{inr(received.balance)}</Text>
+            </View>
           </View>
         ) : null}
 

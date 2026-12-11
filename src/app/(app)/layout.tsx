@@ -39,7 +39,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         />
       </Suspense>
       <main className="min-h-dvh pb-(--tabbar-h) md:pb-0 md:pl-60 print:min-h-0 print:p-0">
-        {children}
+        <Suspense fallback={null}>{children}</Suspense>
       </main>
       <Suspense
         fallback={

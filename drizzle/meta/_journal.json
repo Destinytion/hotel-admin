@@ -92,6 +92,13 @@
       "when": 1796978067397,
       "tag": "0012_usernames",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796999070607,
+      "tag": "0013_room_discounted_rate",
+      "breakpoints": true
     }
   ]
 }

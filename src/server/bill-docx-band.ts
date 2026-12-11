@@ -4,6 +4,10 @@ import {
   gstTable,
   gstinLine,
   isBookingConfirmation,
+  discountColumn,
+  discountedRateOf,
+  confirmationLine,
+  paymentsReceived,
   planSummary,
   planWords,
   rateFirst,
@@ -87,6 +91,7 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
             para(doc.title, { bold: true, size: 7.5, color: muted, caps: true, align: "right" }),
             para(doc.number ?? "Draft", { bold: true, size: 13, color: char, align: "right", before: 60 }),
             para(`${W.issued} ${fmtDateLong(doc.billDate)}`, { size: 8, color: muted, align: "right", before: 40 }),
+            ...(confirmationLine(doc) ? [para(`Confirmation ${confirmationLine(doc)}`, { size: 8.5, bold: true, align: "right", before: 20 })] : []),
           ],
           rightW,
           top,
@@ -134,13 +139,13 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // Charges.
   blocks.push(heading(W.charges));
-  const cols = bandColumns(layout);
+  const cols = bandColumns(layout, discountColumn(doc));
   const widths = cols.map((c) => Math.round((CONTENT * c.width) / 100));
   widths[widths.length - 1] = CONTENT - widths.slice(0, -1).reduce((a, b) => a + b, 0);
   const head = cols.map((c, i) => cell([para(c.label, { bold: true, size: 8, color: white, align: c.right ? "right" : "left" })], widths[i], { shade: char, padding: 90 }));
   const itemRows = doc.lines.map((l, n) => {
     const d = splitDescription(l, details);
-    const value = { sno: String(n + 1), rate: plain(l.rate), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
+    const value = { sno: String(n + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
     return cols.map((c, j) =>
       cell(
         c.key === "item"
@@ -211,6 +216,27 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
             { borders: "bottom", borderColor: line },
           ),
         ]),
+      ]),
+    );
+  }
+
+  // A booking confirmation: the payments received up to this one, and what is left.
+  const received = paymentsReceived(doc);
+  if (received) {
+    blocks.push(heading(W.received));
+    const pw = [600, 1900, CONTENT - 4400, 1900];
+    const blank = (w: number) => cell([para("")], w);
+    blocks.push(
+      table(pw, [
+        ["#", "Date", "Paid by", "Amount (₹)"].map((h, i) => cell([para(h, { bold: true, size: 8, color: white, align: i === 3 ? "right" : "left" })], pw[i], { shade: char, padding: 90 })),
+        ...received.rows.map((r) => [
+          cell([para(String(r.no))], pw[0], { borders: "bottom", borderColor: line }),
+          cell([para(r.date)], pw[1], { borders: "bottom", borderColor: line }),
+          cell([para(r.by || "-")], pw[2], { borders: "bottom", borderColor: line }),
+          cell([para(plain(r.amount), { align: "right" })], pw[3], { borders: "bottom", borderColor: line }),
+        ]),
+        [blank(pw[0]), blank(pw[1]), cell([para("Total received", { align: "right" })], pw[2]), cell([para(plain(received.received), { bold: true, align: "right" })], pw[3])],
+        [blank(pw[0]), blank(pw[1]), cell([para(received.balanceLabel, { bold: true, align: "right" })], pw[2]), cell([para(inr(received.balance), { bold: true, size: 10, align: "right" })], pw[3])],
       ]),
     );
   }

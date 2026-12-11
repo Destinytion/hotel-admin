@@ -42,6 +42,7 @@ export const styleWords = (style: DocStyle) =>
         charges: "Charges",
         schedule: "Payment plan",
         scheduleCols: ["Instalment", "Amount (₹)", "When"] as const,
+        received: "Payments received",
         notesHeading: "Terms",
         numbered: true,
         regards: "Thanks & regards,",
@@ -56,6 +57,7 @@ export const styleWords = (style: DocStyle) =>
         charges: "Cost Summary",
         schedule: "Payment Schedule",
         scheduleCols: ["Installment", "Amount (₹)", "Status"] as const,
+        received: "Payments Received",
         notesHeading: "Important Notes",
         numbered: false,
         regards: "Warm regards,",
@@ -123,11 +125,33 @@ export const bandInstalment = (label: string) => label.replace(/\s*instal+ment$/
 /** The band style is used for this document: any document of a company set to it. */
 export const usesBand = (doc: Pick<BillDoc, "company">) => asDocStyle(doc.company.docStyle) === "band";
 
-export type BandColumn = { key: "sno" | "item" | "rate" | "qty" | "days" | "amount"; label: string; width: number; right: boolean };
+export type BandColumn = { key: "sno" | "item" | "rate" | "disc" | "qty" | "days" | "amount"; label: string; width: number; right: boolean };
 
 /** The charges table in the band style: short headings, in each layout's own order (rate first on a quotation or proforma). */
-export function bandColumns(layout: Layout): BandColumn[] {
+export function bandColumns(layout: Layout, discount: string | null = null): BandColumn[] {
   const days = layout === "quotation" ? "Nights" : "Days";
+  // A room discount: its column ("Discount for <event>") comes after the rate.
+  if (discount) {
+    const disc: BandColumn = { key: "disc", label: `${discount} (₹)`, width: 14, right: true };
+    return rateFirst(layout)
+      ? [
+          { key: "item", label: "Item", width: 32, right: false },
+          { key: "rate", label: "Rate (₹)", width: 14, right: true },
+          disc,
+          { key: "qty", label: "Qty", width: 10, right: true },
+          { key: "days", label: days, width: 11, right: true },
+          { key: "amount", label: "Amount (₹)", width: 19, right: true },
+        ]
+      : [
+          { key: "sno", label: "#", width: 5, right: false },
+          { key: "item", label: "Item", width: 29, right: false },
+          { key: "qty", label: "Qty", width: 10, right: true },
+          { key: "days", label: days, width: 10, right: true },
+          { key: "rate", label: "Rate (₹)", width: 14, right: true },
+          disc,
+          { key: "amount", label: "Amount (₹)", width: 18, right: true },
+        ];
+  }
   return rateFirst(layout)
     ? [
         { key: "item", label: "Item", width: 42, right: false },

@@ -1,9 +1,7 @@
-import { Suspense } from "react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { todayISO } from "@/lib/format";
-import { ListSkeleton, PageHeader } from "@/components/ui";
 import { invoicedFrom } from "@/server/availability";
 import { BillsClient, type BillRow } from "./bills-client";
 
@@ -86,15 +84,6 @@ async function BillsContent() {
 
 export default function BillsPage() {
   return (
-    <Suspense
-      fallback={
-        <>
-          <PageHeader title="Bills" />
-          <ListSkeleton />
-        </>
-      }
-    >
-      <BillsContent />
-    </Suspense>
+    <BillsContent />
   );
 }

@@ -72,7 +72,7 @@ const fillIf = async (selector, value) => {
 /** Makes a bill on the Bill Generator with the same items each time, and finalises it. */
 const roomDates = {};
 
-async function makeBill(formatName, { tax = 0, discount = 0, discountPercent = false, walkIn = null } = {}) {
+async function makeBill(formatName, { tax = 0, discount = 0, discountPercent = false, walkIn = null, event = "", discRate = 0 } = {}) {
   await me.goto("/bill-generator");
   await fillIf("#company", company.id);
   await me.setValue("#format", FMT[formatName]);
@@ -87,6 +87,7 @@ async function makeBill(formatName, { tax = 0, discount = 0, discountPercent = f
   }
   // The booking first; the room added after it takes its dates by itself.
   await fillIf("#d-ref", "Team Alpha");
+  if (event) await fillIf("#d-event", event);
   // Place of supply is picked from the city list (GST and Non-GST bills only).
   if (await me.eval("Boolean(document.getElementById('d-city'))")) {
     await me.clickSel("#d-city");
@@ -107,6 +108,7 @@ async function makeBill(formatName, { tax = 0, discount = 0, discountPercent = f
   await me.setValue("#line-1-extra", "Triple sharing, Breakfast and dinner");
   await me.setValue("#line-1-qty", 4);
   await me.setValue("#line-1-rate", 3000);
+  if (discRate) await me.setValue("#line-1-disc", discRate);
   await me.click("Add item");
   await me.setValue("#line-2-desc", "Food Expense\nBreakfast and dinner");
   await me.setValue("#line-2-qty", 20);
@@ -244,15 +246,15 @@ try {
   section("Proforma Invoice");
   const pro = await makeBill("Proforma Invoice", { tax: 5, discount: 10, discountPercent: true });
   record(
-    "the proforma takes GST and a 10% discount on the subtotal: 52,000 + 2,600 - 5,200",
-    Number(pro.bill.total) === 49400 && Number(pro.bill.data.discount) === 5200 && Number(pro.bill.data.discountPercent) === 10 && pro.bill.is_sale === false && pro.bill.number === `DHE/P/${FY}/0001`,
+    "the proforma takes a 10% discount off the rates, then GST on the rest: 52,000 - 5,200 = 46,800, + 2,340",
+    Number(pro.bill.total) === 49140 && Number(pro.bill.tax_total) === 2340 && pro.bill.data.discountFirst === true && Number(pro.bill.data.discount) === 5200 && Number(pro.bill.data.discountPercent) === 10 && pro.bill.is_sale === false && pro.bill.number === `DHE/P/${FY}/0001`,
     `${pro.bill.number}, ${pro.bill.total}, sale ${pro.bill.is_sale}`,
   );
   f = await files("proforma", pro.id);
   const proWanted = [
     "PROFORMA INVOICE", "Invoice By", "Invoice To", "Includes", "Breakfast and dinner",
-    "Amount per Day", "Total Days of Stay", "GST @ 5%", "₹2,600", "Discount (10%)", "- ₹5,200", "Total Amount", "₹49,400",
-    "Rupees Forty Nine Thousand Four Hundred Only",
+    "Amount per Day", "Total Days of Stay", "Discount (10%)", "- ₹5,200", "Amount after discount", "₹46,800", "GST @ 5%", "₹2,340", "Total Amount", "₹49,140",
+    "Rupees Forty Nine Thousand One Hundred Forty Only",
     // The fixed notes; the blanks left empty here are left out.
     "Important Notes", "Full payment should be paid at the time of check-in.", "No refund for self-cancellation.",
     "All disputes are subject to Indore jurisdiction only.", "Looking forward to hosting your team at", "Current Account Details", "Bank name: Central Bank of India", "Account number: 5320185694", "IFSC code: CBIN0281384",
@@ -320,6 +322,36 @@ try {
   await me.goto("/bill-generator");
   await me.click("Add room");
   record("on a bill, Add room is a room typed by hand", (await me.waitFor("document.querySelector('[data-line-kind=typed-room]')")) && !(await me.eval("Boolean(document.querySelector('select[id$=-room]'))")));
+
+  // =====================================================================
+  section("Room discount");
+  // The room at ₹3,000 with a disc. rate of ₹2,500: 4 rooms × 2 nights × 2,500.
+  const rq = await makeBill("Quotation", { event: "Baja 2027", discRate: 2500 });
+  const rqLine = await one("select rate::float8 as rate, discounted_rate::float8 as disc, amount::float8 as amount from bill_lines where bill_id = $1 and kind = 'room'", [rq.id]);
+  record("a room's amount uses its disc. rate: 4 × 2 × 2,500", rqLine.rate === 3000 && rqLine.disc === 2500 && rqLine.amount === 20000, JSON.stringify(rqLine));
+  record("and the total follows: 20,000 + 20,000 + 8,000", Number(rq.bill.subtotal) === 48000, rq.bill.subtotal);
+  const rqLines = await one("select count(*)::int as n from bill_lines where bill_id = $1 and discounted_rate is not null", [rq.id]);
+  record("only the room has a disc. rate", rqLines.n === 1);
+  f = await files("room-discount-quotation", rq.id);
+  const rqWanted = ["Discount for Baja 2027", "₹3,000", "₹2,500", "₹20,000"];
+  miss = missingFrom(f.pdfText.text.replace(/\s+/g, " "), rqWanted);
+  record("the PDF has a Discount for Baja 2027 column with both rates", miss.length === 0, miss.join(" | "));
+  miss = missingFrom(f.wordText, rqWanted);
+  record("so does the Word file", miss.length === 0, miss.join(" | "));
+  record("the screen shows the column", await me.eval("document.querySelector('[data-discount-column]')?.innerText.includes('Discount for Baja 2027') ?? false"));
+  // No event name on a GST bill: the column has a plain heading.
+  const rg = await makeBill("GST Bill", { tax: 18, discRate: 2000 });
+  f = await files("room-discount-gst", rg.id);
+  record("a GST bill without an event name: Discounted rate column", f.pdfText.text.replace(/\s+/g, " ").includes("Discounted rate"));
+  record("no column on a bill without one", !(await files("gst-plain", gst.id)).pdfText.text.includes("Discount for") && !(await files("gst-plain", gst.id)).pdfText.text.includes("Discounted rate"));
+  // A disc. rate above the rate is a typo: the bill is not issued.
+  let refused = "";
+  try {
+    await makeBill("Non-GST Bill", { discRate: 3500 });
+  } catch {
+    refused = await me.eval("document.body.innerText");
+  }
+  record("a disc. rate above the rate is refused", refused.includes("is more than the rate"));
 } catch (error) {
   console.log(`\nscript error: ${error.stack ?? error}`);
   results.push({ step: "script error", ok: false });

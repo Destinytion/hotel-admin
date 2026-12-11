@@ -14,7 +14,7 @@
 //   node scripts/flow-dry-run.mjs <edge.exe> <out-dir> <base-url> <email> <password>
 // with DATABASE_URL set to the same database the app uses.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import pg from "pg";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { Browser } from "./lib/browser.mjs";
@@ -172,12 +172,88 @@ try {
   section("4. 2nd payment");
   await me.goto(`/bills/${qId}`);
   await pay({ amount: 20000, mode: "Bank transfer", ref: "UTR-2ND" });
-  record("after a payment on a quotation, the panel offers to send the confirmation and the receipt", /Send confirmation/.test(paidPanels.at(-1) ?? "") && /Send receipt/.test(paidPanels.at(-1) ?? ""), (paidPanels.at(-1) ?? "").replace(/\n+/g, " | "));
+  record("after a payment on a quotation, the panel offers to send that payment's confirmation and the receipt", /Send Confirmation 2/.test(paidPanels.at(-1) ?? "") && /Send receipt/.test(paidPanels.at(-1) ?? ""), (paidPanels.at(-1) ?? "").replace(/\n+/g, " | "));
+  record("and says the balance now", (paidPanels.at(-1) ?? "").includes(`Balance now ${inr(q.total - 27000)}`));
   const paidQ = (await one("select coalesce(sum(amount),0)::float8 as s from payments where for_bill_id = $1 and status='active'", [qId])).s;
   record("2nd payment recorded (₹20,000)", paidQ === 27000, inr(paidQ));
   const p2 = await one("select id from payments where for_bill_id = $1 order by created_at desc limit 1", [qId]);
   const r2 = await pdfText((await me.fetchFile(`/api/receipts/${p2.id}`)).bytes);
   record("receipt 2 is only a receipt: no plan, no totals, no balance", !/payment plan/i.test(r2) && !/balance due/i.test(r2) && !/received so far/i.test(r2) && r2.replace(/\s+/g, "").includes(inr(20000)));
+
+  // ======================================================================
+  section("4b. A confirmation for each payment");
+  const pay1 = await one("select id from payments where for_bill_id = $1 order by created_at limit 1", [qId]);
+  const confText = async (paymentId) => pdfText((await me.fetchFile(`/api/bills/${qId}?as=pdf&payment=${paymentId}`)).bytes);
+  const flat = (t) => t.replace(/\s+/g, "");
+  let c1 = await confText(pay1.id);
+  let c2 = await confText(p2.id);
+  record("Confirmation 1: numbered 1, with the advance and the balance then", /Confirmation\s*1\s*·/i.test(c1) && c1.includes("UTR-ADV-1") && !c1.includes("UTR-2ND") && flat(c1).includes(flat(inr(q.total - 7000))), c1.slice(0, 300));
+  record("Confirmation 2: both payments, total received and the new balance", /Confirmation\s*2\s*·/i.test(c2) && c2.includes("UTR-ADV-1") && c2.includes("UTR-2ND") && flat(c2).includes(flat(inr(27000).slice(1))) && flat(c2).includes(flat(inr(q.total - 27000))));
+  record("each says Payments received and Balance due", /payments received/i.test(c1) && /balance due/i.test(c2));
+  record("the plain PDF is the latest confirmation", (await docText(qId)).includes("UTR-2ND"));
+  const named = await me.fetchFile(`/api/bills/${qId}?as=docx&payment=${pay1.id}`);
+  record("Word download of Confirmation 1, named (1)", named.status === 200 && /\(1\)\.docx/.test(named.disposition ?? ""), named.disposition);
+  record("a payment from another bill is not found", (await me.fetchFile(`/api/bills/${qId}?as=pdf&payment=00000000-0000-4000-8000-000000000000`)).status === 404);
+  await me.goto(`/bills/${qId}`);
+  record("the booking lists 2 confirmations, newest first", (await me.eval("[...document.querySelectorAll('[data-confirmation]')].map((e) => e.dataset.confirmation).join(',')")) === "2,1");
+
+  // A plan added after the advance: every confirmation prints it, marked as of that confirmation.
+  record("no payment plan yet: confirmations show the balance only", (await me.eval("document.querySelector('[data-payment-plan]')?.innerText ?? ''")).includes("balance only"));
+  await me.click("Add payment plan");
+  await me.ready("[data-plan-row]");
+  record("the plan starts with what is in, then the rest", (await me.eval("document.getElementById('plan-0-amount').value")) === "27000");
+  await me.setValue("#plan-1-due", "At the time of check-in");
+  await me.click("Save plan");
+  await me.waitFor("!document.querySelector('[data-plan-row]')", 30000);
+  const savedPlan = (await one("select data->'schedule' as s from bills where id = $1", [qId])).s;
+  record("plan saved on the booking", Array.isArray(savedPlan) && savedPlan.length === 2 && savedPlan[0].amount === 27000, JSON.stringify(savedPlan));
+  c1 = await confText(pay1.id);
+  c2 = await confText(p2.id);
+  record("Confirmation 2 prints the plan with the advance received", /Payment Schedule/i.test(c2) && /✓\s*Received/.test(c2) && c2.includes("At the time of check-in"));
+  record("Confirmation 1 marks it as of then: part received", flat(c1).includes(flat(`${inr(7000)} received, ${inr(20000)} due`)));
+  record("no Received-so-far line repeating the totals", !/Received so far/i.test(c2));
+  // Kept in the output folder to look at: Confirmation 1 and 2 with the plan, PDF and Word, in both looks.
+  const keep = async (look) => {
+    for (const [n, p] of [[1, pay1.id], [2, p2.id]]) {
+      for (const as of ["pdf", "docx"]) {
+        writeFileSync(`${OUT}/confirmation-${look}-${n}.${as}`, (await me.fetchFile(`/api/bills/${qId}?as=${as}&payment=${p}`)).bytes);
+      }
+    }
+  };
+  await keep("classic");
+  await db.query(`update bills set snapshot = jsonb_set(snapshot, '{company,docStyle}', '"band"') where id = $1`, [qId]);
+  await keep("band");
+  const bandText = await confText(p2.id);
+  record("the band look prints the confirmation number and payments too", /Conf(i)?rmation\s*2\s*·/i.test(bandText) && /paymentsreceived/i.test(flat(bandText)) && bandText.includes("UTR-2ND"));
+  await db.query(`update bills set snapshot = jsonb_set(snapshot, '{company,docStyle}', '"classic"') where id = $1`, [qId]);
+  await me.goto(`/bills/${qId}`);
+  record("the booking page shows the plan", (await me.eval("document.querySelector('[data-payment-plan]')?.innerText ?? ''")).includes("At the time of check-in"));
+  // Pictures to look at: the booking on a computer, then on a phone (390 × 844) with the plan open.
+  await me.shot("booking-desktop", true);
+  await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await me.goto(`/bills/${qId}`);
+  await me.ready("[data-confirmations]");
+  await me.shot("booking-phone", true);
+  await me.eval("document.querySelector('[data-confirmations]').scrollIntoView({ block: 'start' })");
+  await new Promise((r) => setTimeout(r, 400));
+  await me.shot("booking-phone-confirmations");
+  await me.click("Edit");
+  await me.ready("[data-plan-row]");
+  await me.shot("booking-phone-plan");
+  await me.send("Emulation.clearDeviceMetricsOverride");
+  await me.goto(`/bills/${qId}`);
+
+  // A cancelled payment drops out and later confirmations move up. Done in the database here, and put back after.
+  const ins = await one(
+    "insert into payments (company_id, client_id, for_bill_id, kind, amount, mode, reference, notes, paid_on, status) select company_id, client_id, for_bill_id, kind, 1000, 'Cash', 'UTR-3RD', '', paid_on, 'active' from payments where id = $1 returning id",
+    [p2.id],
+  );
+  await db.query("update payments set status = 'cancelled' where id = $1", [p2.id]);
+  const c3 = await confText(ins.id);
+  record("with the 2nd cancelled, the 3rd payment becomes Confirmation 2", /Confirmation\s*2\s*·/i.test(c3) && !c3.includes("UTR-2ND") && c3.includes("UTR-3RD"));
+  record("a cancelled payment's confirmation is gone", (await me.fetchFile(`/api/bills/${qId}?as=pdf&payment=${p2.id}`)).status === 404);
+  await db.query("update payments set status = 'active' where id = $1", [p2.id]);
+  await db.query("delete from payments where id = $1", [ins.id]);
 
   // ======================================================================
   section("5. Convert to Non-GST invoice");
@@ -491,6 +567,46 @@ try {
   record("the booking has one live bill, not two", live.n === 1, `${live.n} live`);
   record("the advance moved to the new bill", (await one("select coalesce(sum(amount),0)::float8 as s from advance_uses where bill_id = $1", [gstId])).s === 5000);
   record("and still 2 of 5 rooms left", (await roomsLeft()) === 2);
+
+  // ======================================================================
+  section("16. The payment plan agreed with the advance, in Record payment");
+  const planId = await makeDocument({ layout: "quotation", client: `Dry Run Plan Team ${RUN}`, phone: "98765 11111", event: "Plan Cup 2027" });
+  const pq = await one("select number, total::float8 as total from bills where id = $1", [planId]);
+  // Looked at on a phone (390 × 844).
+  await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await me.goto(`/bills/${planId}`);
+  // The button a person sees: on a phone, the one in the phone layout.
+  await me.eval("[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Record payment' && b.offsetParent).click()");
+  await me.ready("#pay-amount");
+  await me.setValue("#pay-amount", 7000);
+  record("Record payment offers Add payment plan on a quotation without one", await me.eval("Boolean(document.getElementById('pay-with-plan'))"));
+  await me.clickSel("#pay-with-plan");
+  await me.ready("[data-pay-plan-row]");
+  record("ticked: the advance is filled in, the 2nd instalment takes the rest", (await me.eval("document.querySelector('[data-pay-plan-first]').innerText")).includes(inr(7000)) && Number(await me.eval("document.getElementById('pay-plan-0-amount').value")) === pq.total - 7000);
+  await me.setValue("#pay-plan-0-amount", 20000);
+  record("a plan short of the total says so, and cannot be saved", (await me.eval("document.querySelector('[data-pay-plan-total]').innerText")).includes(`${inr(pq.total - 27000)} not planned`) && (await me.eval("[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Save payment and plan'))?.disabled")) === true);
+  await me.click("Add instalment");
+  await me.ready("#pay-plan-1-amount");
+  record("a new instalment takes what is left, named 3rd Installment", Number(await me.eval("document.getElementById('pay-plan-1-amount').value")) === pq.total - 27000 && (await me.eval("document.getElementById('pay-plan-1-label').value")) === "3rd Installment");
+  await me.setValue("#pay-plan-1-due", "At the time of check-in");
+  record("now it matches the total", (await me.eval("document.querySelector('[data-pay-plan-total]').innerText")).includes("Matches"));
+  await me.eval("document.getElementById('pay-with-plan').scrollIntoView({ block: 'start' })");
+  await me.shot("plan-in-payment-phone-1");
+  await me.eval("document.querySelector('[data-pay-plan-total]').scrollIntoView({ block: 'end' })");
+  await me.shot("plan-in-payment-phone-2");
+  await me.submit("payment-form");
+  await me.waitFor("!document.getElementById('payment-form')", 30000);
+  await new Promise((r) => setTimeout(r, 1500));
+  const planRow = await one("select data->'schedule' as schedule from bills where id = $1", [planId]);
+  const planPaid = await one("select amount::float8 as amount, notes from payments where for_bill_id = $1", [planId]);
+  record("one save: the payment and the plan", planPaid?.amount === 7000 && Array.isArray(planRow.schedule) && planRow.schedule.length === 3, JSON.stringify(planRow.schedule));
+  record("the plan's first row is this advance, dated the day it came in", planRow.schedule[0].label === "Advance" && planRow.schedule[0].amount === 7000 && planRow.schedule[0].dueOn === today && planRow.schedule[2].due === "At the time of check-in");
+  const planConf = await docText(planId);
+  record("Confirmation 1 already prints the plan, the advance received and the words", /Payment Schedule/i.test(planConf) && /Received/.test(planConf) && planConf.includes("At the time of check-in"));
+  await me.goto(`/bills/${planId}`);
+  await me.click("Record payment");
+  await me.ready("#pay-amount");
+  record("with a plan, Record payment asks which instalment, and offers no second plan", (await me.eval("Boolean(document.getElementById('pay-instalment')) && !document.getElementById('pay-with-plan')")) === true);
 } catch (error) {
   record("the run finished without an error", false, error.message);
 } finally {

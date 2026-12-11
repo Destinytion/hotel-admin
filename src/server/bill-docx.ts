@@ -11,6 +11,10 @@ import {
   isBookingConfirmation,
   layoutWords,
   daysShown,
+  confirmationLine,
+  discountColumn,
+  discountedRateOf,
+  paymentsReceived,
   planSummary,
   planWords,
   rateFirst,
@@ -78,7 +82,12 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // Number, date, place of supply, booking ref.
   const meta: [string, string][] = rateCol
-    ? [[words.number, doc.number ?? "Draft"], [words.date, fmtDateLong(doc.billDate)]]
+    ? [
+        [words.number, doc.number ?? "Draft"],
+        [words.date, fmtDateLong(doc.billDate)],
+        // A booking confirmation: which one, and the date of its payment.
+        ...(confirmationLine(doc) ? [["Confirmation", confirmationLine(doc)!] as [string, string]] : []),
+      ]
     : [[words.number, doc.number ?? "Draft"], [words.date, fmtDateLong(doc.billDate)], ["Place of Supply", details.placeOfSupply], ["Booking Ref", details.bookingRef]];
   const quarter = Math.floor(CONTENT / meta.length);
   blocks.push(
@@ -158,8 +167,19 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // Items.
   blocks.push(para(words.charges, { bold: true, size: 10, color: accent, after: 80 }));
-  const widths = rateCol ? [4100, 1720, 1320, 1320, 1718] : [700, 3500, 1300, 1300, 1660, 1718];
-  const head = rateCol ? [cols.item, cols.rate, cols.qty, cols.days, cols.amount] : ["S. No", cols.item, cols.qty, cols.days, cols.rate, cols.amount];
+  // A room discount adds a column after the rate: "Discount for <event>".
+  const discCol = discountColumn(doc);
+  const discHead = discCol ? [`${discCol} (₹)`] : [];
+  const widths = discCol
+    ? rateCol
+      ? [3000, 1500, 1500, 1200, 1200, 1778]
+      : [600, 2700, 1100, 1100, 1500, 1500, 1678]
+    : rateCol
+      ? [4100, 1720, 1320, 1320, 1718]
+      : [700, 3500, 1300, 1300, 1660, 1718];
+  const head = rateCol
+    ? [cols.item, cols.rate, ...discHead, cols.qty, cols.days, cols.amount]
+    : ["S. No", cols.item, cols.qty, cols.days, cols.rate, ...discHead, cols.amount];
   const headerRow = head.map((h, i) =>
     cell([para(h, { bold: true, size: 8, color: white, align: i >= (rateCol ? 1 : 2) ? "right" : "left" })], widths[i], { shade: ink, padding: 100 }),
   );
@@ -167,9 +187,10 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     const d = splitDescription(l, details);
     const item = [para(d.name, { bold: true }), ...(d.details ? [para(d.details, { color: muted })] : []), ...(d.stay ? [para(d.stay, { color: muted })] : [])];
     const num = (v: string, bold = false) => [para(v, { align: "right", bold })];
+    const disc = discCol ? [num(discountedRateOf(l) === null ? "–" : inr(discountedRateOf(l)!), true)] : [];
     const cells = rateCol
-      ? [item, num(inr(l.rate)), num(String(l.quantity)), num(daysShown(l)), num(inr(l.amount), true)]
-      : [[para(String(i + 1), { color: muted })], item, num(String(l.quantity)), num(daysShown(l)), num(inr(l.rate)), num(inr(l.amount), true)];
+      ? [item, num(inr(l.rate)), ...disc, num(String(l.quantity)), num(daysShown(l)), num(inr(l.amount), true)]
+      : [[para(String(i + 1), { color: muted })], item, num(String(l.quantity)), num(daysShown(l)), num(inr(l.rate)), ...disc, num(inr(l.amount), true)];
     return cells.map((c, j) => cell(c, widths[j], { borders: "bottom", borderColor: line, shade: i % 2 ? stripe : undefined, padding: 95 }));
   });
   blocks.push(table(widths, [headerRow, ...itemRows], { header: true }), gap(160));
@@ -233,6 +254,39 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
             { borders: "bottom" },
           ),
         ]),
+      ]),
+      gap(160),
+    );
+  }
+
+  // Booking confirmation: the payments received up to this one, and what is left.
+  const received = paymentsReceived(doc);
+  if (received) {
+    blocks.push(para("Payments Received", { bold: true, size: 10, color: accent, after: 80 }));
+    const pw = [600, 1900, CONTENT - 4400, 1900];
+    blocks.push(
+      table(pw, [
+        ["#", "Date", "Paid by", "Amount (₹)"].map((h, i) =>
+          cell([para(h, { bold: true, size: 8, color: white, align: i === 3 ? "right" : "left" })], pw[i], { shade: ink, padding: 100 }),
+        ),
+        ...received.rows.map((r) => [
+          cell([para(String(r.no))], pw[0], { borders: "bottom" }),
+          cell([para(r.date)], pw[1], { borders: "bottom" }),
+          cell([para(r.by || "-")], pw[2], { borders: "bottom" }),
+          cell([para(inr(r.amount), { align: "right" })], pw[3], { borders: "bottom" }),
+        ]),
+        [
+          cell([para("")], pw[0]),
+          cell([para("")], pw[1]),
+          cell([para("Total received", { align: "right" })], pw[2]),
+          cell([para(inr(received.received), { bold: true, align: "right" })], pw[3]),
+        ],
+        [
+          cell([para("")], pw[0]),
+          cell([para("")], pw[1]),
+          cell([para(received.balanceLabel, { bold: true, align: "right" })], pw[2]),
+          cell([para(inr(received.balance), { bold: true, size: 10, align: "right" })], pw[3]),
+        ],
       ]),
       gap(160),
     );

@@ -1,9 +1,8 @@
-import { Suspense } from "react";
 import { asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { round2, todayISO } from "@/lib/format";
-import { ListSkeleton, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import { LinkTabs, PAYMENT_TABS } from "@/components/tabs";
 import { roomCosts } from "@/server/payables";
 import { HotelsClient, type HotelRow } from "./hotels-client";
@@ -63,9 +62,7 @@ export default function HotelPaymentsPage() {
         description="What you owe hotels, and what you paid."
       />
       <LinkTabs label="Payments" current="/payments/hotels" tabs={PAYMENT_TABS} />
-      <Suspense fallback={<ListSkeleton />}>
-        <HotelsContent />
-      </Suspense>
+      <HotelsContent />
     </>
   );
 }

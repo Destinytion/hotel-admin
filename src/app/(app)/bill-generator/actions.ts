@@ -10,6 +10,7 @@ import { conflict, logActivity, userName } from "@/server/activity";
 import { madeFrom, ownHolds, useDocumentPayments } from "@/server/bookings";
 import { assertRoomsLeft, nights, summariseStay, type StayAvailability } from "@/server/availability";
 import { advanceLeft, billOutstanding } from "@/server/receipts";
+import { cleanSchedule } from "@/server/schedule";
 import {
   GSTIN_HELP,
   PHONE_HELP,
@@ -38,6 +39,8 @@ export type BillLineInput = {
   nights: number;
   quantity: number;
   rate: number;
+  /** Room: the rate after the event's discount. When set, the amount is worked out from it. */
+  discountedRate?: number | null;
 };
 
 export type BillInput = {
@@ -64,21 +67,6 @@ export type BillInput = {
   schedule?: ScheduleRow[];
   lines: BillLineInput[];
 };
-
-/** A quotation's payment schedule as typed, trimmed, with amounts checked. */
-function cleanSchedule(input: ScheduleRow[] | undefined): ScheduleRow[] {
-  if (!Array.isArray(input)) return [];
-  if (input.length > 12) throw new UserError("A payment schedule can have up to 12 instalments.");
-  return input
-    .map((r, i) => {
-      const amount = Number(r?.amount ?? 0);
-      if (!Number.isFinite(amount) || amount < 0) throw new UserError(`Instalment ${i + 1}: the amount must be 0 or more.`);
-      const dueOn = String(r?.dueOn ?? "");
-      if (dueOn && !isISODate(dueOn)) throw new UserError(`Instalment ${i + 1}: pick a valid due date.`);
-      return { label: text(String(r?.label ?? ""), 100), amount: round2(amount), due: text(String(r?.due ?? ""), 200), dueOn };
-    })
-    .filter((r) => r.label || r.due || r.dueOn || r.amount > 0);
-}
 
 /** Booking details as typed, trimmed, with dates checked. */
 function cleanDetails(input: BookingDetails | undefined): BookingDetails {
@@ -191,6 +179,9 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         if (!Number.isInteger(quantity) || quantity < 1) {
           throw new UserError(`${where}: rooms must be a whole number, 1 or more.`);
         }
+        const discounted = line.discountedRate ? round2(Number(line.discountedRate)) : 0;
+        if (!Number.isFinite(discounted) || discounted < 0) throw new UserError(`${where}: the disc. rate must be 0 or more.`);
+        if (discounted > rate) throw new UserError(`${where}: the disc. rate (${inr(discounted)}) is more than the rate (${inr(rate)}).`);
         return {
           position: index,
           kind: "room" as const,
@@ -201,7 +192,8 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
           nights: stayNights,
           quantity,
           rate,
-          amount: round2(stayNights * quantity * rate),
+          discountedRate: discounted > 0 ? discounted : null,
+          amount: round2(stayNights * quantity * (discounted > 0 ? discounted : rate)),
         };
       }
       const description = text(line.description, 1000);
@@ -222,6 +214,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         nights: days > 1 ? days : null,
         quantity,
         rate,
+        discountedRate: null,
         amount: round2(quantity * days * rate),
       };
     });
@@ -315,7 +308,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         billDate: input.billDate,
         isSale: format.countsAsSale,
         // The bill keeps the client's details as typed for it.
-        data: { taxPercent, notes: text(input.notes), discount, discountPercent, details, billTo, showGstin: Boolean(input.showGstin), schedule },
+        data: { taxPercent, notes: text(input.notes), discount, discountPercent, discountFirst: true, details, billTo, showGstin: Boolean(input.showGstin), schedule },
         subtotal: subtotal.toFixed(2),
         taxTotal: taxTotal.toFixed(2),
         total: total.toFixed(2),
@@ -379,6 +372,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
           nights: l.nights,
           quantity: String(l.quantity),
           rate: l.rate.toFixed(2),
+          discountedRate: l.discountedRate === null ? null : l.discountedRate.toFixed(2),
           amount: l.amount.toFixed(2),
         })),
       );

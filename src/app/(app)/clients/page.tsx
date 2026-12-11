@@ -1,8 +1,6 @@
-import { Suspense } from "react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
-import { ListSkeleton, PageHeader } from "@/components/ui";
 import { ClientsClient, type ClientRow } from "./clients-client";
 import type { ClientType } from "./actions";
 
@@ -95,16 +93,5 @@ async function ClientsContent({ searchParams }: { searchParams: SearchParams }) 
 }
 
 export default function ClientsPage({ searchParams }: { searchParams: SearchParams }) {
-  return (
-    <Suspense
-      fallback={
-        <>
-          <PageHeader title="Clients" />
-          <ListSkeleton />
-        </>
-      }
-    >
-      <ClientsContent searchParams={searchParams} />
-    </Suspense>
-  );
+  return <ClientsContent searchParams={searchParams} />;
 }

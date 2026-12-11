@@ -87,6 +87,8 @@ type Line = {
   nights: number;
   quantity: number;
   rate: number;
+  /** Room: the rate after the event's discount ("Disc. rate"), 0 when there is none. The amount uses it when set. */
+  discountedRate: number;
 };
 
 /** A line's description as saved and printed: its name, then for a room the sharing and meals on the next line. */
@@ -165,7 +167,9 @@ const clientDetails = (c: Options["clients"][number]): DocClient => ({
 });
 
 /** Rooms: nights x rooms x rate. Any other item: quantity x days x rate. */
-const lineAmount = (l: Line) => round2(Math.max(l.nights, 1) * l.quantity * l.rate);
+/** The rate a line is charged at: a room's discounted rate when it has one, else its rate. */
+const chargedRate = (l: Pick<Line, "kind" | "rate" | "discountedRate">) => (l.kind === "room" && l.discountedRate > 0 ? l.discountedRate : l.rate);
+const lineAmount = (l: Line) => round2(Math.max(l.nights, 1) * l.quantity * chargedRate(l));
 
 const toNumber = (v: string) => {
   const n = Number(v);
@@ -463,6 +467,7 @@ function GeneratorForm({
         nights: kind === "room" && stay ? stay : 1,
         quantity: 1,
         rate: 0,
+        discountedRate: 0,
       },
     ]);
   }
@@ -527,6 +532,7 @@ function GeneratorForm({
       nights: l.nights,
       quantity: l.quantity,
       rate: l.rate,
+      discountedRate: l.kind === "room" && l.discountedRate > 0 ? l.discountedRate : null,
     })),
   });
 
@@ -758,7 +764,7 @@ function GeneratorForm({
       if (s.details) setDetails({ ...emptyDetails(), ...s.details });
       setNotes(String(s.notes ?? ""));
       setSchedule(Array.isArray(s.schedule) ? s.schedule.map((r: ScheduleRow) => ({ ...r, dueOn: r.dueOn ?? "" })) : []);
-      const restored: Line[] = Array.isArray(s.lines) ? s.lines.map((l: Line) => ({ ...l, extra: l.extra ?? "" })) : [];
+      const restored: Line[] = Array.isArray(s.lines) ? s.lines.map((l: Line) => ({ ...l, extra: l.extra ?? "", discountedRate: l.discountedRate ?? 0 })) : [];
       setLines(restored);
       nextId.current = Math.max(0, ...restored.map((l) => l.id)) + 1;
       setDirty(true);
@@ -795,6 +801,7 @@ function GeneratorForm({
       nights: l.nights,
       quantity: l.quantity,
       rate: l.rate,
+      discountedRate: l.kind === "room" && l.discountedRate > 0 ? l.discountedRate : null,
       amount: lineAmount(l),
     })),
     subtotal,
@@ -802,6 +809,7 @@ function GeneratorForm({
     tax,
     discount: discountShown,
     discountPercent: discountMode === "percent" && discount > 0 ? discount : null,
+    discountFirst: true,
     showGstin,
     total,
     notes,
@@ -1584,7 +1592,7 @@ function LineEditor({
     // A room typed by hand needs no type: it prints as "Room".
     (room && line.manual ? ROOM_WITHOUT_TYPE : "");
   const counted = room
-    ? `${line.quantity || 0} room${line.quantity === 1 ? "" : "s"} × ${line.nights || 0} night${line.nights === 1 ? "" : "s"} × ${inr(line.rate)}`
+    ? `${line.quantity || 0} room${line.quantity === 1 ? "" : "s"} × ${line.nights || 0} night${line.nights === 1 ? "" : "s"} × ${inr(chargedRate(line))}${line.discountedRate > 0 ? " (disc.)" : ""}`
     : `${line.quantity || 0} × ${inr(line.rate)}${line.nights > 1 ? ` × ${line.nights} days` : ""}`;
 
   return (
@@ -1606,9 +1614,9 @@ function LineEditor({
         className={cx(
           "grid grid-cols-2 gap-3 @xl:items-end",
           room && showDates
-            ? "@xl:grid-cols-[190px_80px_80px_minmax(0,1fr)_36px]"
+            ? "@xl:grid-cols-[170px_70px_70px_minmax(0,1fr)_minmax(0,1fr)_36px]"
             : room
-              ? "@xl:grid-cols-[110px_minmax(0,1fr)_36px]"
+              ? "@xl:grid-cols-[110px_minmax(0,1fr)_minmax(0,1fr)_36px]"
               : "grid-cols-3 @xl:grid-cols-[90px_90px_140px_minmax(0,1fr)_36px]",
         )}
       >
@@ -1755,6 +1763,23 @@ function LineEditor({
             className="tabular-nums"
           />
         </Field>
+
+        {/* A room's rate after the event's discount. Optional: when set, the amount uses it; the bill prints both. */}
+        {room ? (
+          <Field label="Disc. rate" htmlFor={`${p}-disc`}>
+            <Input
+              id={`${p}-disc`}
+              type="number"
+              min={0}
+              step="0.01"
+              inputMode="decimal"
+              value={line.discountedRate || ""}
+              placeholder="Optional"
+              onChange={(e) => onChange({ discountedRate: round2(toNumber(e.target.value)) })}
+              className="tabular-nums"
+            />
+          </Field>
+        ) : null}
 
         {/* Keeps Remove at the far right on wide screens. */}
         {!room ? <span aria-hidden className="hidden @xl:block" /> : null}

@@ -1,0 +1,1 @@
+ALTER TABLE "bill_lines" ADD COLUMN "discounted_rate" numeric(14, 2);

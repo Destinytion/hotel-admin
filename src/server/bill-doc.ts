@@ -1,7 +1,7 @@
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { schema } from "@/db";
-import { asLayout, readDetails, readSchedule, type BillDoc, type DocClient, type DocCompany } from "@/lib/bill-document";
-import { todayISO } from "@/lib/format";
+import { asLayout, readDetails, readSchedule, type BillDoc, type DocClient, type DocCompany, type DocPayment } from "@/lib/bill-document";
+import { round2, todayISO } from "@/lib/format";
 import type { Executor } from "./availability";
 
 type Snapshot = {
@@ -27,9 +27,21 @@ export async function pictureUrls(ex: Executor, companyId: string) {
   A saved bill as a BillDoc, ready for the screen, PDF or Word. A finalised
   bill uses the company and client details frozen when it was finalised;
   details added to the app later (email, phone, layout) fall back to today's.
+
+  A quotation paid on is the client's booking confirmation, one for each
+  payment: Confirmation 1 for the first, 2 for the second. `payment` picks
+  which: the quotation with the payments up to and including that one, so an
+  earlier confirmation reads the same after later payments. Without it, the
+  latest (every payment so far). Nothing is stored for a confirmation; a
+  cancelled payment drops out and the later ones move up. Null when the bill,
+  or that payment on it, is not found.
 */
-export async function loadBillDoc(ex: Executor, billId: string) {
-  const [bill] = await ex.select().from(schema.bills).where(eq(schema.bills.id, billId));
+export async function loadBillDoc(
+  ex: Executor,
+  billId: string,
+  options: { payment?: string; /** The bill's row when the caller already has it: saves reading it again. */ bill?: typeof schema.bills.$inferSelect } = {},
+) {
+  const [bill] = options.bill?.id === billId ? [options.bill] : await ex.select().from(schema.bills).where(eq(schema.bills.id, billId));
   if (!bill) return null;
   const [[format], [company], [client], lines, contact, paidRow] = await Promise.all([
     ex.select().from(schema.formats).where(eq(schema.formats.id, bill.formatId)),
@@ -42,14 +54,24 @@ export async function loadBillDoc(ex: Executor, billId: string) {
       .where(eq(schema.clientContacts.clientId, bill.clientId))
       .orderBy(desc(schema.clientContacts.isPrimary), asc(schema.clientContacts.createdAt))
       .limit(1),
-    // An invoice: its payments and advances used on it. A quotation or proforma: the payments taken on it.
+    // An invoice: its payments and advances used on it. A quotation or proforma: the payments taken on it, oldest first.
     bill.isSale
       ? ex.execute<{ paid: number }>(sql`select coalesce(sum(amount), 0)::float8 as paid from bill_receipts where bill_id = ${bill.id}`)
-      : ex.execute<{ paid: number }>(
-          sql`select coalesce(sum(amount), 0)::float8 as paid from payments where for_bill_id = ${bill.id} and status = 'active'`,
-        ),
+      : ex
+          .select({ id: schema.payments.id, paidOn: schema.payments.paidOn, mode: schema.payments.mode, reference: schema.payments.reference, amount: schema.payments.amount })
+          .from(schema.payments)
+          .where(and(eq(schema.payments.forBillId, bill.id), eq(schema.payments.status, "active")))
+          .orderBy(asc(schema.payments.paidOn), asc(schema.payments.createdAt)),
   ]);
-  const data = (bill.data ?? {}) as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; billTo?: Partial<DocClient>; showGstin?: boolean; revisedBy?: string };
+  // A quotation or proforma: the payments up to the confirmation asked for.
+  let taken = Array.isArray(paidRow) ? paidRow : [];
+  if (options.payment) {
+    const at = taken.findIndex((p) => p.id === options.payment);
+    if (at < 0) return null;
+    taken = taken.slice(0, at + 1);
+  }
+  const payments: DocPayment[] = taken.map((p) => ({ paidOn: p.paidOn, mode: p.mode, reference: p.reference, amount: Number(p.amount) }));
+  const data = (bill.data ?? {}) as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; discountFirst?: boolean; billTo?: Partial<DocClient>; showGstin?: boolean; revisedBy?: string };
   // A finalised bill has its snapshot; a draft has the client as typed on it.
   const snap = (bill.snapshot ?? (data.billTo?.name ? { client: data.billTo } : null)) as Snapshot;
 
@@ -74,7 +96,12 @@ export async function loadBillDoc(ex: Executor, billId: string) {
   };
 
   const layout = asLayout(snap?.format?.layout ?? format.layout);
-  const paid = bill.status === "draft" ? null : (paidRow.rows[0]?.paid ?? 0);
+  const paid =
+    bill.status === "draft"
+      ? null
+      : Array.isArray(paidRow)
+        ? round2(payments.reduce((sum, p) => sum + p.amount, 0))
+        : (paidRow.rows[0]?.paid ?? 0);
   // Once the client has paid on a quotation, the same document is their booking confirmation.
   const confirmed = layout === "quotation" && bill.status === "final" && (paid ?? 0) > 0.004;
   const doc: BillDoc = {
@@ -93,6 +120,7 @@ export async function loadBillDoc(ex: Executor, billId: string) {
       nights: l.nights ?? 1,
       quantity: Number(l.quantity),
       rate: Number(l.rate),
+      discountedRate: l.discountedRate === null ? null : Number(l.discountedRate),
       amount: Number(l.amount),
     })),
     subtotal: Number(bill.subtotal),
@@ -100,6 +128,7 @@ export async function loadBillDoc(ex: Executor, billId: string) {
     tax: Number(bill.taxTotal),
     discount: Number(data.discount ?? 0),
     discountPercent: data.discountPercent ?? null,
+    discountFirst: Boolean(data.discountFirst),
     showGstin: Boolean(data.showGstin),
     total: Number(bill.total),
     // The letter's "Below is the Quotation…" reads "Below is the confirmation…" once the booking is confirmed.
@@ -110,6 +139,9 @@ export async function loadBillDoc(ex: Executor, billId: string) {
     paid,
     schedule: readSchedule(bill.data),
     today: todayISO(),
+    ...(confirmed
+      ? { payments, confirmationNo: payments.length, confirmedOn: payments[payments.length - 1]?.paidOn ?? "" }
+      : {}),
   };
   return { bill, doc, companyId: company.id };
 }

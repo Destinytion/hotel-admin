@@ -1,9 +1,7 @@
-import { Suspense } from "react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { addDays, isISODate, todayISO } from "@/lib/format";
-import { ListSkeleton, PageHeader } from "@/components/ui";
 import { nights } from "@/server/availability";
 import { InventoryClient, type RoomRow } from "./inventory-client";
 
@@ -75,15 +73,6 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
 
 export default function InventoryPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <Suspense
-      fallback={
-        <>
-          <PageHeader title="Inventory" />
-          <ListSkeleton />
-        </>
-      }
-    >
-      <InventoryContent searchParams={searchParams} />
-    </Suspense>
+    <InventoryContent searchParams={searchParams} />
   );
 }

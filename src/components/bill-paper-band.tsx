@@ -5,6 +5,10 @@ import {
   gstTable,
   gstinLine,
   isBookingConfirmation,
+  discountColumn,
+  discountedRateOf,
+  confirmationLine,
+  paymentsReceived,
   planSummary,
   planWords,
   rateFirst,
@@ -68,7 +72,8 @@ export function BandPaper({ data }: { data: PaperData }) {
   const notes = bandNotes(data);
   const schedule = quote ? scheduleShown(data.schedule) : [];
   const plan = planSummary(data);
-  const cols = bandColumns(layout);
+  const received = paymentsReceived(data);
+  const cols = bandColumns(layout, discountColumn(data));
   const contact = [company.address, company.phone, company.email].filter((v) => v.trim()).join("  ·  ");
   const th = "px-2 py-1.5 text-[9.5px] font-semibold";
   const kicker = "mb-1 text-[9px] font-semibold uppercase tracking-[0.14em]";
@@ -124,6 +129,11 @@ export function BandPaper({ data }: { data: PaperData }) {
           <p className="mt-0.5 text-[10px]" style={{ color: P.muted }}>
             {W.issued} {fmtDateLong(data.billDate)}
           </p>
+          {confirmationLine(data) ? (
+            <p data-confirmation-no className="mt-0.5 text-[10.5px] font-semibold" style={{ color: P.char }}>
+              Confirmation {confirmationLine(data)}
+            </p>
+          ) : null}
         </div>
       </header>
 
@@ -193,7 +203,7 @@ export function BandPaper({ data }: { data: PaperData }) {
               {data.lines.length ? (
                 data.lines.map((l, i) => {
                   const d = splitDescription(l, details);
-                  const value = { sno: String(i + 1), rate: plain(l.rate), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
+                  const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
                   return (
                     <tr key={l.key} className="border-b align-top" style={{ borderColor: P.line }}>
                       {cols.map((c) =>
@@ -300,6 +310,41 @@ export function BandPaper({ data }: { data: PaperData }) {
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+
+        {/* A booking confirmation: the payments received up to this one, and what is left. */}
+        {received ? (
+          <section data-payments-received>
+            <Heading>{W.received}</Heading>
+            <table className="w-full border-collapse tabular-nums">
+              <thead>
+                <tr style={{ background: P.char, color: P.white }}>
+                  <th className={`${th} w-8 text-left`}>#</th>
+                  <th className={`${th} text-left`}>Date</th>
+                  <th className={`${th} text-left`}>Paid by</th>
+                  <th className={`${th} w-[20%] text-right`}>Amount (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {received.rows.map((r) => (
+                  <tr key={r.no} className="border-b align-top" style={{ borderColor: P.line }}>
+                    <td className="px-2 py-1.5">{r.no}</td>
+                    <td className="px-2 py-1.5 whitespace-nowrap">{r.date}</td>
+                    <td className="px-2 py-1.5">{r.by || "-"}</td>
+                    <td className="px-2 py-1.5 text-right">{plain(r.amount)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td colSpan={3} className="px-2 py-1 text-right">Total received</td>
+                  <td data-total-received className="px-2 py-1 text-right font-semibold">{plain(received.received)}</td>
+                </tr>
+                <tr className="border-t-[1.5px]" style={{ borderColor: P.char }}>
+                  <td colSpan={3} className="px-2 py-1.5 text-right font-semibold">{received.balanceLabel}</td>
+                  <td data-balance-due className="px-2 py-1.5 text-right text-[12px] font-semibold">{inr(received.balance)}</td>
+                </tr>
               </tbody>
             </table>
           </section>

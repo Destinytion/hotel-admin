@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import Link from "@/components/link";
 import { notFound, redirect } from "next/navigation";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
@@ -8,13 +7,14 @@ import { billState } from "@/lib/bill-state";
 import { fmtDate, fmtDateLong, inr, round2, todayISO } from "@/lib/format";
 import { isUuid } from "@/lib/result";
 import { ArrowLeft, CaretDown, Check, WhatsappLogo } from "@phosphor-icons/react/dist/ssr";
-import { ListSkeleton, PageHeader, StatusBadge, cx } from "@/components/ui";
+import { PageHeader, StatusBadge, cx } from "@/components/ui";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { loadBillDoc, pictureUrls } from "@/server/bill-doc";
 import { asLayout, convertsTo, planSummary } from "@/lib/bill-document";
 import { BillActions } from "./bill-actions";
 import { BillPayments } from "./bill-payments";
 import { BillViewer } from "./bill-viewer";
+import { BookingConfirmations, PaymentPlan, type Confirmation } from "./bill-booking";
 
 export const metadata = { title: "Bill | Hotel Admin" };
 
@@ -34,16 +34,17 @@ type Snapshot = {
 };
 
 async function BillContent({ params }: { params: Params }) {
-  await requireUser();
   const { id } = await params;
   if (!isUuid(id)) notFound();
 
-  const [bill] = await db.select().from(schema.bills).where(eq(schema.bills.id, id));
+  // The sign-in check and the bill together: nothing is shown until both are back.
+  const [, [bill]] = await Promise.all([requireUser(), db.select().from(schema.bills).where(eq(schema.bills.id, id))]);
   if (!bill) notFound();
   if (bill.status === "draft") redirect(`/bill-generator?bill=${bill.id}`);
 
   // Everything anyone did to this bill, oldest first.
-  const history = await db.execute<{ id: string; who: string; action: string; summary: string; at: string }>(sql`
+  // Everything below needs only the bill, so it is all asked for at once.
+  const historyQuery = db.execute<{ id: string; who: string; action: string; summary: string; at: string }>(sql`
     select a.id, coalesce(u.name, 'Someone') as who, a.action, a.summary,
       to_char(a.created_at at time zone 'Asia/Kolkata', 'DD Mon, HH12:MI am') as at
     from audit_log a
@@ -53,7 +54,8 @@ async function BillContent({ params }: { params: Params }) {
     order by a.created_at
   `);
 
-  const [payments, uses, advances, contact, formats] = await Promise.all([
+  const [history, payments, uses, advances, contact, formats, madeFromThis, loaded, pictures] = await Promise.all([
+    historyQuery,
     // An invoice's payments; on a quotation or proforma, the advance and instalments taken on it.
     db
       .select()
@@ -98,12 +100,15 @@ async function BillContent({ params }: { params: Params }) {
       .from(schema.formats)
       .where(and(eq(schema.formats.companyId, bill.companyId), eq(schema.formats.active, true)))
       .orderBy(asc(schema.formats.createdAt), asc(schema.formats.name)),
+    // Invoices already made from this quotation or proforma. Shown only here, never printed.
+    db
+      .select({ id: schema.bills.id, number: schema.bills.number, status: schema.bills.status, isSale: schema.bills.isSale })
+      .from(schema.bills)
+      .where(and(eq(schema.bills.sourceBillId, bill.id), sql`${schema.bills.status} <> 'cancelled'`)),
+    // The bill as printed, the same as its PDF and Word downloads, and its logo and stamp.
+    loadBillDoc(db, bill.id, { bill }),
+    pictureUrls(db, bill.companyId),
   ]);
-  // Invoices already made from this quotation or proforma. Shown only here, never printed.
-  const madeFromThis = await db
-    .select({ id: schema.bills.id, number: schema.bills.number, status: schema.bills.status, isSale: schema.bills.isSale })
-    .from(schema.bills)
-    .where(and(eq(schema.bills.sourceBillId, bill.id), sql`${schema.bills.status} <> 'cancelled'`));
   const convertedTo = madeFromThis.find((b) => b.isSale && b.status === "final") ?? null;
   const formatLayout = asLayout(formats.find((f) => f.id === bill.formatId)?.layout);
   const target = convertsTo(formatLayout);
@@ -159,9 +164,7 @@ async function BillContent({ params }: { params: Params }) {
     .filter((line, i, all) => line !== "" || (all[i - 1] ?? "") !== "")
     .join("\n");
 
-  // The bill as printed, the same as its PDF and Word downloads.
-  const loaded = await loadBillDoc(db, bill.id);
-  const paper: PaperData = { ...loaded!.doc, ...(await pictureUrls(db, bill.companyId)) };
+  const paper: PaperData = { ...loaded!.doc, ...pictures };
   // The instalments still to be paid, to pick from when recording a payment on a quotation.
   const instalments = bill.isSale
     ? []
@@ -222,6 +225,29 @@ async function BillContent({ params }: { params: Params }) {
         remind: whatsapp(phone, `Dear ${dear},\n\nA gentle reminder that ${inr(outstanding)} is still due on ${docTitle} ${bill.number} dated ${fmtDateLong(bill.billDate)}.\n\n${snapshot.company.name}`),
       };
   }
+  // A quotation paid on: a booking confirmation for each payment, oldest first, with what was in by then.
+  const safeNumber = (bill.number ?? "").replace(/[\\/:*?"<>|]+/g, "-");
+  const bookingFiles = `Booking Confirmation ${safeNumber}`;
+  let runningTotal = 0;
+  const confirmations: Confirmation[] =
+    formatLayout === "quotation" && !bill.isSale && bill.status === "final"
+      ? payments
+          .filter((p) => p.status === "active")
+          .sort((a, b) => a.paidOn.localeCompare(b.paidOn) || a.createdAt.getTime() - b.createdAt.getTime())
+          .map((p, i) => {
+            runningTotal = round2(runningTotal + Number(p.amount));
+            return {
+              paymentId: p.id,
+              no: i + 1,
+              paidOn: p.paidOn,
+              amount: Number(p.amount),
+              mode: p.mode,
+              received: runningTotal,
+              balance: Math.max(round2(total - runningTotal), 0),
+            };
+          })
+          .reverse()
+      : [];
   const actionProps = {
     billId: bill.id,
     canPay,
@@ -240,10 +266,15 @@ async function BillContent({ params }: { params: Params }) {
     today,
     phone,
     message: billMessage,
-    pdfName: `${docTitle} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`,
+    pdfName: confirmedBooking && loaded!.doc.confirmationNo
+      ? `${bookingFiles} (${loaded!.doc.confirmationNo}).pdf`
+      : `${docTitle} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`,
     confirmation: formatLayout === "quotation",
     client: snapshot.client.name,
     company: snapshot.company.name,
+    booking: formatLayout === "quotation" ? { fileBase: bookingFiles, greeting, number: bill.number ?? "", total } : undefined,
+    // A quotation with no plan yet: the plan can be agreed and saved with the payment.
+    canAddPlan: formatLayout === "quotation" && bill.status === "final" && !convertedTo && planSummary(loaded!.doc).rows.length === 0,
   };
 
   return (
@@ -387,6 +418,24 @@ async function BillContent({ params }: { params: Params }) {
             />
           </div>
 
+          {/* A booking: its payment plan (added after the advance, if wanted) and a confirmation for each payment. */}
+          {confirmedBooking ? (
+            <PaymentPlan
+              billId={bill.id}
+              rows={planSummary(loaded!.doc).rows}
+              total={total}
+              received={paid}
+              canEdit={!convertedTo}
+            />
+          ) : null}
+          <BookingConfirmations
+            billId={bill.id}
+            items={confirmations}
+            fileBase={bookingFiles}
+            total={total}
+            share={{ phone, greeting, company: snapshot.company.name, number: bill.number ?? "" }}
+          />
+
           {bill.isSale || payments.length || canPay ? (
             <BillPayments
               billId={bill.id}
@@ -481,15 +530,6 @@ async function BillContent({ params }: { params: Params }) {
 
 export default function BillPage({ params }: { params: Params }) {
   return (
-    <Suspense
-      fallback={
-        <>
-          <PageHeader title="Bill" />
-          <ListSkeleton />
-        </>
-      }
-    >
-      <BillContent params={params} />
-    </Suspense>
+    <BillContent params={params} />
   );
 }

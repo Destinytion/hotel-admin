@@ -1,11 +1,10 @@
-import { Suspense } from "react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { reportParams, type SearchParams } from "@/lib/report-params";
 import { holdsRooms } from "@/server/availability";
 import { inventoryScreen } from "@/lib/features";
-import { ListSkeleton, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import { ReportFilters } from "@/components/report-filters";
 import { ReportsClient, type ReportData } from "./reports-client";
 
@@ -227,9 +226,7 @@ export default function ReportsPage({ searchParams }: { searchParams: SearchPara
   return (
     <>
       <PageHeader title="Reports" description="Sales and dues." />
-      <Suspense fallback={<ListSkeleton rows={6} />}>
-        <ReportsContent searchParams={searchParams} />
-      </Suspense>
+      <ReportsContent searchParams={searchParams} />
     </>
   );
 }

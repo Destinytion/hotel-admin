@@ -1,11 +1,10 @@
-import { Suspense } from "react";
 import { asc, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { reportParams, type SearchParams } from "@/lib/report-params";
 import { isUuid } from "@/lib/result";
 import { docName } from "@/lib/bill-state";
-import { ListSkeleton, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import { ReportFilters } from "@/components/report-filters";
 import { LinkTabs, PAYMENT_TABS } from "@/components/tabs";
 import { inventoryScreen } from "@/lib/features";
@@ -147,9 +146,7 @@ export default function PaymentsPage({ searchParams }: { searchParams: SearchPar
       {/* Phone: the list draws a shorter top of its own (title, + Advance, filters as pills). */}
       <PageHeader title="Payments" description="Money received from clients." phone={false} />
       {inventoryScreen() ? <LinkTabs label="Payments" current="/payments" tabs={PAYMENT_TABS} /> : null}
-      <Suspense fallback={<ListSkeleton />}>
-        <PaymentsContent searchParams={searchParams} />
-      </Suspense>
+      <PaymentsContent searchParams={searchParams} />
     </>
   );
 }

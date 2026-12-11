@@ -57,9 +57,9 @@ export function registerPdfFonts() {
   Font.registerHyphenationCallback((word) => [word]);
 }
 
-/** A file name safe on every system: "Invoice AC-26-27-0001.pdf". */
-export const fileName = (title: string, number: string | null, ext: "pdf" | "docx") =>
-  `${title} ${(number ?? "draft").replace(/[\\/:*?"<>|]+/g, "-")}.${ext}`;
+/** A file name safe on every system: "Invoice AC-26-27-0001.pdf", or "Booking Confirmation DHE-Q-26-27-0019 (2).pdf" for the 2nd confirmation. */
+export const fileName = (title: string, number: string | null, ext: "pdf" | "docx", confirmationNo?: number | null) =>
+  `${title} ${(number ?? "draft").replace(/[\\/:*?"<>|]+/g, "-")}${confirmationNo ? ` (${confirmationNo})` : ""}.${ext}`;
 
 /** The picture as react-pdf wants it. */
 export const pdfImage = (p: Picture) => ({ data: p.data, format: p.mime === "image/png" ? ("png" as const) : ("jpg" as const) });

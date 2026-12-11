@@ -462,6 +462,10 @@ export const billLines = pgTable(
     // Rooms on a room line, quantity on any other line.
     quantity: numeric("quantity", { precision: 12, scale: 2 }).notNull().default("1"),
     rate: money("rate").notNull().default("0"),
+    // A room's rate after the discount for the event, per room per night. When
+    // set, the amount is worked out from it instead of the rate; the bill
+    // prints both. Empty on everything else.
+    discountedRate: money("discounted_rate"),
     amount: money("amount").notNull().default("0"),
   },
   (t) => [

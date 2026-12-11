@@ -1,10 +1,9 @@
-import { Suspense } from "react";
 import { asc, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { zohoEnabled } from "@/lib/auth";
 import { isStandInEmail, isSuperadmin, requireUser } from "@/lib/session";
 import { pictureUrls } from "@/server/bill-doc";
-import { ListSkeleton, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import { CompaniesClient } from "./companies-client";
 import { PeopleClient } from "./people-client";
 import { PasskeysClient } from "./passkeys-client";
@@ -87,9 +86,7 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" description="Companies, services and logins." />
-      <Suspense fallback={<ListSkeleton rows={3} />}>
-        <SettingsContent />
-      </Suspense>
+      <SettingsContent />
     </>
   );
 }

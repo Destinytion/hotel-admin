@@ -15,6 +15,10 @@ import {
   isBookingConfirmation,
   layoutWords,
   daysShown,
+  confirmationLine,
+  discountColumn,
+  discountedRateOf,
+  paymentsReceived,
   planSummary,
   planWords,
   rateFirst,
@@ -79,11 +83,19 @@ export function BillPaper({ data }: { data: PaperData }) {
   const rateCol = rateFirst(layout);
   const schedule = quote ? scheduleShown(data.schedule) : [];
   const plan = planSummary(data);
+  const received = paymentsReceived(data);
+  const confirmation = confirmationLine(data);
+  // A room discount adds a column after the rate: "Discount for <event>".
+  const discCol = discountColumn(data);
+  const discHead = discCol ? <th data-discount-column className="w-20 px-1.5 py-2 text-right font-semibold">{`${discCol} (₹)`}</th> : null;
+  const discCell = (l: BillDoc["lines"][number]) =>
+    discCol ? <td className="px-1.5 py-2 text-right font-semibold">{discountedRateOf(l) === null ? "–" : inr(discountedRateOf(l)!)}</td> : null;
 
   const meta: [string, string][] = rateCol
     ? [
         [words.number, data.number ?? "On finalising"],
         [words.date, fmtDateLong(data.billDate)],
+        ...(confirmation ? [["Confirmation", confirmation] as [string, string]] : []),
       ]
     : [
         [words.number, data.number ?? "On finalising"],
@@ -141,7 +153,7 @@ export function BillPaper({ data }: { data: PaperData }) {
 
       {/* Number, date, place of supply, booking ref */}
       <dl
-        className={`mt-4 grid gap-px overflow-hidden rounded-md border border-paper-line bg-paper-line ${meta.length === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4 a4:grid-cols-4"}`}
+        className={`mt-4 grid gap-px overflow-hidden rounded-md border border-paper-line bg-paper-line ${meta.length === 2 ? "grid-cols-2" : meta.length === 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-4 a4:grid-cols-4"}`}
       >
         {meta.map(([label, value]) => (
           <div key={label} className="bg-(--bill-panel) px-3 py-2.5">
@@ -213,16 +225,18 @@ export function BillPaper({ data }: { data: PaperData }) {
               {rateCol ? null : <th className="w-8 px-1.5 py-2 font-semibold">S. No</th>}
               <th className="px-1.5 py-2 font-semibold">{cols.item}</th>
               {rateCol ? <th className="w-16 px-1.5 py-2 text-right font-semibold">{cols.rate}</th> : null}
+              {rateCol ? discHead : null}
               <th className="w-12 px-1.5 py-2 text-right font-semibold">{cols.qty}</th>
               <th className="w-12 px-1.5 py-2 text-right font-semibold">{cols.days}</th>
               {rateCol ? null : <th className="w-16 px-1.5 py-2 text-right font-semibold">{cols.rate}</th>}
+              {rateCol ? null : discHead}
               <th className="w-20 px-1.5 py-2 text-right font-semibold">{cols.amount}</th>
             </tr>
           </thead>
           <tbody>
             {data.lines.length === 0 ? (
               <tr>
-                <td colSpan={6} className="border-b border-paper-line px-1.5 py-3 text-paper-muted">
+                <td colSpan={discCol ? 7 : 6} className="border-b border-paper-line px-1.5 py-3 text-paper-muted">
                   No items yet
                 </td>
               </tr>
@@ -238,9 +252,11 @@ export function BillPaper({ data }: { data: PaperData }) {
                       {d.stay ? <p className="text-paper-muted">{d.stay}</p> : null}
                     </td>
                     {rateCol ? <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td> : null}
+                    {rateCol ? discCell(l) : null}
                     <td className="px-1.5 py-2 text-right">{l.quantity}</td>
                     <td className="px-1.5 py-2 text-right">{daysShown(l)}</td>
                     {rateCol ? null : <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td>}
+                    {rateCol ? null : discCell(l)}
                     <td className="px-1.5 py-2 text-right font-medium">{inr(l.amount)}</td>
                   </tr>
                 );
@@ -331,6 +347,43 @@ export function BillPaper({ data }: { data: PaperData }) {
                   </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+
+      {/* Booking confirmation: the payments received up to this one, and what is left. */}
+      {received ? (
+        <section data-payments-received className="mt-4 break-inside-avoid">
+          <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
+            Payments Received
+          </h3>
+          <table className="w-full border-collapse tabular-nums">
+            <thead>
+              <tr data-bill-on-dark className="bg-paper-ink text-left text-[9.5px]">
+                <th className="w-8 px-1.5 py-1.5 font-semibold">#</th>
+                <th className="px-1.5 py-1.5 font-semibold">Date</th>
+                <th className="px-1.5 py-1.5 font-semibold">Paid by</th>
+                <th className="w-24 px-1.5 py-1.5 text-right font-semibold">Amount (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {received.rows.map((r) => (
+                <tr key={r.no} className="border-b border-paper-line">
+                  <td className="px-1.5 py-1.5">{r.no}</td>
+                  <td className="px-1.5 py-1.5 whitespace-nowrap">{r.date}</td>
+                  <td className="px-1.5 py-1.5">{r.by || "-"}</td>
+                  <td className="px-1.5 py-1.5 text-right">{inr(r.amount)}</td>
+                </tr>
+              ))}
+              <tr>
+                <td colSpan={3} className="px-1.5 py-1 text-right">Total received</td>
+                <td data-total-received className="px-1.5 py-1 text-right font-semibold">{inr(received.received)}</td>
+              </tr>
+              <tr className="border-t border-paper-ink">
+                <td colSpan={3} className="px-1.5 py-1.5 text-right font-semibold">{received.balanceLabel}</td>
+                <td data-balance-due className="px-1.5 py-1.5 text-right text-[12px] font-semibold">{inr(received.balance)}</td>
+              </tr>
             </tbody>
           </table>
         </section>

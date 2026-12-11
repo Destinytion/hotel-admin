@@ -11,6 +11,10 @@ import {
   isBookingConfirmation,
   layoutWords,
   daysShown,
+  confirmationLine,
+  discountColumn,
+  discountedRateOf,
+  paymentsReceived,
   planSummary,
   planWords,
   rateFirst,
@@ -85,10 +89,13 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
     ) : null;
   const schedule = quote ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
+  const received = paymentsReceived(doc);
+  const confirmation = confirmationLine(doc);
   const meta: [string, string][] = rateCol
     ? [
         [words.number, doc.number ?? "Draft"],
         [words.date, fmtDateLong(doc.billDate)],
+        ...(confirmation ? [["Confirmation", confirmation] as [string, string]] : []),
       ]
     : [
         [words.number, doc.number ?? "Draft"],
@@ -97,9 +104,18 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         ["Booking Ref", details.bookingRef],
       ];
   // Column widths of the items table, out of 100.
-  const widths = rateCol
-    ? { sno: 0, item: 40, rate: 17, qty: 13, days: 13, amount: 17 }
-    : { sno: 7, item: 36, rate: 16, qty: 12, days: 12, amount: 17 };
+  // A room discount adds a column after the rate: "Discount for <event>".
+  const discCol = discountColumn(doc);
+  const widths = discCol
+    ? rateCol
+      ? { sno: 0, item: 32, rate: 14, disc: 14, qty: 12, days: 11, amount: 17 }
+      : { sno: 6, item: 30, rate: 14, disc: 14, qty: 10, days: 10, amount: 16 }
+    : rateCol
+      ? { sno: 0, item: 40, rate: 17, disc: 0, qty: 13, days: 13, amount: 17 }
+      : { sno: 7, item: 36, rate: 16, disc: 0, qty: 12, days: 12, amount: 17 };
+  const discHead = discCol ? <Text style={[cell, s.right, { width: `${widths.disc}%` }]}>{`${discCol} (₹)`}</Text> : null;
+  const discCell = (l: BillDoc["lines"][number]) =>
+    discCol ? <Text style={[cell, s.right, s.strong, { width: `${widths.disc}%` }]}>{discountedRateOf(l) === null ? "–" : inr(discountedRateOf(l)!)}</Text> : null;
 
   return (
     <Document title={`${doc.title} ${doc.number ?? ""}`.trim()} author={company.name} creator="Hotel Admin">
@@ -208,9 +224,11 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
             {rateCol ? null : <Text style={[cell, { width: `${widths.sno}%` }]}>S. No</Text>}
             <Text style={[cell, { width: `${widths.item}%` }]}>{cols.item}</Text>
             {rateCol ? <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text> : null}
+            {rateCol ? discHead : null}
             <Text style={[cell, s.right, { width: `${widths.qty}%` }]}>{cols.qty}</Text>
             <Text style={[cell, s.right, { width: `${widths.days}%` }]}>{cols.days}</Text>
             {rateCol ? null : <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text>}
+            {rateCol ? null : discHead}
             <Text style={[cell, s.right, { width: `${widths.amount}%` }]}>{cols.amount}</Text>
           </View>
           {doc.lines.map((l, i) => {
@@ -224,9 +242,11 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
                   {d.stay ? <Text style={s.muted}>{d.stay}</Text> : null}
                 </View>
                 {rateCol ? <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text> : null}
+                {rateCol ? discCell(l) : null}
                 <Text style={[cell, s.right, { width: `${widths.qty}%` }]}>{String(l.quantity)}</Text>
                 <Text style={[cell, s.right, { width: `${widths.days}%` }]}>{daysShown(l)}</Text>
                 {rateCol ? null : <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text>}
+                {rateCol ? null : discCell(l)}
                 <Text style={[cell, s.right, s.strong, { width: `${widths.amount}%` }]}>{inr(l.amount)}</Text>
               </View>
             );
@@ -303,6 +323,35 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
                 </Text>
               </View>
             ))}
+          </View>
+        ) : null}
+
+        {/* Booking confirmation: the payments received up to this one, and what is left. */}
+        {received ? (
+          <View style={section} wrap={false}>
+            <Text style={[s.heading, { color: accent }]}>Payments Received</Text>
+            <View style={[s.row, { backgroundColor: INK, color: white, fontWeight: 600, fontSize: 8 }]}>
+              <Text style={[cell, { width: "8%" }]}>#</Text>
+              <Text style={[cell, { width: "22%" }]}>Date</Text>
+              <Text style={[cell, { width: "50%" }]}>Paid by</Text>
+              <Text style={[cell, s.right, { width: "20%" }]}>Amount (₹)</Text>
+            </View>
+            {received.rows.map((r) => (
+              <View key={r.no} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]}>
+                <Text style={[cell, { width: "8%" }]}>{r.no}</Text>
+                <Text style={[cell, { width: "22%" }]}>{r.date}</Text>
+                <Text style={[cell, { width: "50%" }]}>{r.by || "-"}</Text>
+                <Text style={[cell, s.right, { width: "20%" }]}>{inr(r.amount)}</Text>
+              </View>
+            ))}
+            <View style={s.row}>
+              <Text style={[cell, s.right, { width: "80%" }]}>Total received</Text>
+              <Text style={[cell, s.right, s.strong, { width: "20%" }]}>{inr(received.received)}</Text>
+            </View>
+            <View style={[s.row, { borderTopWidth: 1, borderTopColor: INK }]}>
+              <Text style={[cell, s.right, s.strong, { width: "80%" }]}>{received.balanceLabel}</Text>
+              <Text style={[cell, s.right, s.strong, { width: "20%", fontSize: 10 }]}>{inr(received.balance)}</Text>
+            </View>
           </View>
         ) : null}
 

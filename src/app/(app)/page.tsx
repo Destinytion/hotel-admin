@@ -1,10 +1,9 @@
-import { Suspense } from "react";
 import Link from "@/components/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { addDays, dayName, fmtDate, fmtDateLong, inr, round2, todayISO } from "@/lib/format";
-import { ListSkeleton, cx } from "@/components/ui";
+import { cx } from "@/components/ui";
 import { planStatus, readSchedule } from "@/lib/bill-document";
 import { invoicedFrom, nights } from "@/server/availability";
 import { inventoryScreen } from "@/lib/features";
@@ -856,9 +855,7 @@ async function HomeContent() {
 export default function HomePage() {
   return (
     <div className="min-h-dvh bg-canvas">
-      <Suspense fallback={<ListSkeleton rows={6} />}>
-        <HomeContent />
-      </Suspense>
+      <HomeContent />
 
     </div>
   );

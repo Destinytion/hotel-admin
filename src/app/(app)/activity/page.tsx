@@ -1,8 +1,7 @@
-import { Suspense } from "react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
-import { ListSkeleton, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import { ActivityClient, type ActivityRow } from "./activity-client";
 
 export const metadata = { title: "Activity | Hotel Admin" };
@@ -51,9 +50,7 @@ export default function ActivityPage() {
   return (
     <>
       <PageHeader title="Activity" description="Who did what, newest first." />
-      <Suspense fallback={<ListSkeleton rows={8} />}>
-        <ActivityContent />
-      </Suspense>
+      <ActivityContent />
     </>
   );
 }

@@ -81,11 +81,13 @@ export function planStatus(schedule: ScheduleRow[], received: number, today: str
  * one line above it. Before any payment: the advance needed to confirm. After:
  * what has been received and the balance.
  */
-export function planSummary(doc: Pick<BillDoc, "schedule" | "paid" | "today" | "total">) {
+export function planSummary(doc: Pick<BillDoc, "schedule" | "paid" | "today" | "total" | "payments">) {
   const paid = doc.paid ?? 0;
   const rows = planStatus(scheduleShown(doc.schedule), paid, doc.today ?? "");
-  const line =
-    paid > 0.004
+  // A booking confirmation lists its payments, with the totals, under the plan: no need to say it twice.
+  const line = doc.payments?.length
+    ? null
+    : paid > 0.004
       ? `Received so far ${inr(paid)} of ${inr(doc.total)}. Balance ${inr(Math.max(round2(doc.total - paid), 0))}.`
       : rows[0]?.amount > 0
         ? `Advance needed to confirm your booking: ${inr(rows[0].amount)} (${rows[0].label || "1st Installment"}).`
@@ -285,6 +287,8 @@ export type DocLine = {
   nights: number;
   quantity: number;
   rate: number;
+  /** Room: the rate after the event's discount, when it has one; the amount was worked out from it. */
+  discountedRate?: number | null;
   amount: number;
 };
 
@@ -306,6 +310,8 @@ export type BillDoc = {
   showGstin?: boolean;
   /** When the discount was given as a percentage, that percentage, for the printed label. */
   discountPercent?: number | null;
+  /** The discount came off before GST (every bill made now); unset on bills issued before, which took it off after. */
+  discountFirst?: boolean;
   total: number;
   notes: string;
   cancelled?: boolean;
@@ -320,7 +326,57 @@ export type BillDoc = {
   schedule?: ScheduleRow[];
   /** Today, in India, to tell which instalments are overdue. */
   today?: string;
+  /**
+   * A booking confirmation: the payments received on the quotation, oldest
+   * first, up to the one this confirmation is for. `paid` is their sum.
+   */
+  payments?: DocPayment[];
+  /** Which confirmation this is: 1 for the first payment, 2 for the second, and so on. */
+  confirmationNo?: number | null;
+  /** The date of the payment this confirmation is for. */
+  confirmedOn?: string;
 };
+
+/**
+ * The heading of the discounted-rate column, in full: "Discount for Baja 2027"
+ * from the event name, or "Discounted rate" without one. Null when no room on
+ * the bill has a discounted rate: the table is then as it always was.
+ */
+export function discountColumn(doc: Pick<BillDoc, "lines" | "details">) {
+  if (!doc.lines.some((l) => l.kind === "room" && (l.discountedRate ?? 0) > 0)) return null;
+  const event = doc.details.eventName.trim();
+  return event ? `Discount for ${event}` : "Discounted rate";
+}
+
+/** A line's discounted rate for that column, or null ("–") when it has none. */
+export const discountedRateOf = (l: DocLine) => (l.kind === "room" && (l.discountedRate ?? 0) > 0 ? l.discountedRate! : null);
+
+/** A payment received on a quotation, as printed on its booking confirmation. */
+export type DocPayment = { paidOn: string; mode: string; reference: string; amount: number };
+
+/**
+ * The "Payments received" block of a booking confirmation: each payment up to
+ * this confirmation, what has been received in all and the balance. Null when
+ * it has none (a quotation not yet paid on, any other document).
+ */
+export function paymentsReceived(doc: Pick<BillDoc, "layout" | "paid" | "cancelled" | "payments" | "total">) {
+  if (!isBookingConfirmation(doc) || !doc.payments?.length) return null;
+  const rows = doc.payments.map((p, i) => ({
+    no: i + 1,
+    date: fmtDateLong(p.paidOn),
+    by: [p.mode, p.reference].map((v) => v.trim()).filter(Boolean).join(" · "),
+    amount: p.amount,
+  }));
+  const received = round2(doc.payments.reduce((sum, p) => sum + p.amount, 0));
+  const balance = Math.max(round2(doc.total - received), 0);
+  return { rows, received, balance, balanceLabel: balance > 0.004 ? "Balance due" : "Fully paid" };
+}
+
+/** "2 · 20 Dec 2026": which confirmation this is and the date of its payment, printed by the booking number. */
+export function confirmationLine(doc: Pick<BillDoc, "confirmationNo" | "confirmedOn">) {
+  if (!doc.confirmationNo) return null;
+  return doc.confirmedOn ? `${doc.confirmationNo} · ${fmtDateLong(doc.confirmedOn)}` : String(doc.confirmationNo);
+}
 
 /** Days between check-in and check-out, or 0 when either is missing. */
 export function stayDays(checkIn: string, checkOut: string) {
@@ -339,8 +395,8 @@ export function gstSplit(tax: number, taxPercent: number) {
 export function gstTable(doc: BillDoc) {
   const g = gstSplit(doc.tax, doc.taxPercent);
   return [
-    { type: "CGST", rate: `${g.rate}%`, taxable: doc.subtotal, amount: g.cgst },
-    { type: "SGST", rate: `${g.rate}%`, taxable: doc.subtotal, amount: g.sgst },
+    { type: "CGST", rate: `${g.rate}%`, taxable: taxableAmount(doc), amount: g.cgst },
+    { type: "SGST", rate: `${g.rate}%`, taxable: taxableAmount(doc), amount: g.sgst },
     { type: "Total GST", rate: `${round2(doc.taxPercent)}%`, taxable: null as number | null, amount: doc.tax },
   ];
 }
@@ -423,13 +479,20 @@ export function totalRows(doc: BillDoc): { label: string; value: number; strong?
   const quote = doc.layout === "quotation";
   // The quotation's cost summary words it as the user's format does.
   const rows: { label: string; value: number; strong?: boolean }[] = [{ label: quote ? "Amount" : "Subtotal", value: doc.subtotal }];
+  const discountRow = { label: doc.discountPercent ? `Discount (${doc.discountPercent}%)` : "Discount", value: -doc.discount };
+  // Taken off before GST: the discount, then what GST is charged on.
+  const taxed = doc.layout === "gst" || doc.taxPercent > 0;
+  if (doc.discountFirst && doc.discount > 0) {
+    rows.push(discountRow);
+    if (taxed) rows.push({ label: "Amount after discount", value: taxableAmount(doc) });
+  }
   if (doc.layout === "gst") {
     // CGST and SGST are set out in their own table; here only their sum.
     rows.push({ label: "Total GST", value: doc.tax });
   } else if (doc.taxPercent > 0) {
     rows.push({ label: quote ? `GST (${doc.taxPercent}%)` : `GST @ ${doc.taxPercent}%`, value: doc.tax });
   }
-  if (doc.discount > 0) rows.push({ label: doc.discountPercent ? `Discount (${doc.discountPercent}%)` : "Discount", value: -doc.discount });
+  if (!doc.discountFirst && doc.discount > 0) rows.push(discountRow);
   rows.push({
     label: doc.layout === "gst" ? "Grand Total (incl. GST)" : rateFirst(doc.layout) ? "Total Amount" : "Grand Total",
     value: doc.total,
@@ -534,15 +597,26 @@ export function billTotals(
   discount: number,
   /** Set when the discount is a percentage of the subtotal; then `discount` is ignored. */
   discountPercent: number | null = null,
+  /**
+   * The discount comes off the rates before GST, and GST is charged on what is
+   * left (true, every bill made now). Bills issued before this was so took it
+   * off after GST; their saved figures are never worked out again.
+   */
+  discountFirst = true,
 ) {
   const subtotal = round2(lines.reduce((sum, l) => sum + l.amount, 0));
-  const tax = hasTaxLine ? round2((subtotal * taxPercent) / 100) : 0;
   const off =
     discountPercent !== null
         ? round2((subtotal * Math.min(Math.max(discountPercent, 0), 100)) / 100)
         : round2(Math.max(discount, 0));
+  const taxable = discountFirst ? Math.max(round2(subtotal - off), 0) : subtotal;
+  const tax = hasTaxLine ? round2((taxable * taxPercent) / 100) : 0;
   return { subtotal, tax, discount: off, total: round2(subtotal + tax - off) };
 }
+
+/** What GST is charged on: the amount after the discount on a bill that takes it off first, else the whole amount. */
+export const taxableAmount = (doc: Pick<BillDoc, "subtotal" | "discount" | "discountFirst">) =>
+  doc.discountFirst ? Math.max(round2(doc.subtotal - doc.discount), 0) : doc.subtotal;
 
 /**
  * A GSTIN as it should be: 15 characters (state code, PAN, entity, Z, check

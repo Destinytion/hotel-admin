@@ -11,7 +11,24 @@ import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/r
 import { assertBookingFits, documentReceived } from "@/server/bookings";
 import { checkPaidOn } from "@/server/paid-on";
 import { quotationNote } from "@/lib/doc-styles";
-import { asLayout, type Layout } from "@/lib/bill-document";
+import { asLayout, readSchedule, type Layout, type ScheduleRow } from "@/lib/bill-document";
+import { cleanSchedule } from "@/server/schedule";
+
+/** A bill's layout as issued (from its frozen copy), else its format's today. */
+async function issuedLayout(ex: Pick<typeof db, "select">, bill: typeof schema.bills.$inferSelect) {
+  const frozen = (bill.snapshot as { format?: { layout?: string } } | null)?.format?.layout;
+  if (frozen) return asLayout(frozen);
+  const [format] = await ex.select({ layout: schema.formats.layout }).from(schema.formats).where(eq(schema.formats.id, bill.formatId));
+  return asLayout(format?.layout);
+}
+
+/** A payment plan must cover the whole total: nothing left out, nothing extra. */
+function checkPlanTotal(schedule: ScheduleRow[], total: number) {
+  const planned = round2(schedule.reduce((sum, r) => sum + r.amount, 0));
+  if (Math.abs(planned - total) > 0.004) {
+    throw new UserError(`The plan adds up to ${inr(planned)}. It should be the total, ${inr(total)}.`);
+  }
+}
 
 /** The note a format starts with, from the user's own formats; a quotation's letter depends on the company's style. */
 const starterNote = (layout: Layout, docStyle: string) => (layout === "quotation" ? quotationNote(docStyle) : "");
@@ -29,8 +46,11 @@ export async function recordPayment(input: {
   paidOn: string;
   reference: string;
   notes?: string;
+  /** A quotation without a plan: the payment plan agreed with this payment, saved with it. */
+  schedule?: ScheduleRow[];
 }) {
   return run(async () => {
+    const plan = cleanSchedule(input.schedule);
     const user = await requireUser();
     if (!isUuid(input.billId)) throw new UserError("That bill could not be found.");
     const amount = round2(Number(input.amount));
@@ -71,6 +91,25 @@ export async function recordPayment(input: {
       if (amount > outstanding + 0.004) {
         throw new UserError(`Only ${inr(Math.max(outstanding, 0))} is still to be received on this.`);
       }
+      // The plan agreed with this payment: on a quotation that has none yet.
+      if (plan.length) {
+        if (!onDocument || (await issuedLayout(tx, bill)) !== "quotation") throw new UserError("A payment plan goes on a quotation.");
+        if (readSchedule(bill.data).some((r) => r.amount > 0)) {
+          throw new UserError("This booking already has a payment plan. Change it from the bill page.");
+        }
+        checkPlanTotal(plan, Number(bill.total));
+        await tx
+          .update(schema.bills)
+          .set({ data: { ...((bill.data ?? {}) as Record<string, unknown>), schedule: plan }, updatedBy: user.id })
+          .where(eq(schema.bills.id, bill.id));
+        await logActivity(tx, {
+          userId: user.id,
+          action: "updated",
+          entity: "bill",
+          entityId: bill.id,
+          summary: `the payment plan on ${bill.number}: ${plan.map((r) => `${r.label || "Instalment"} ${inr(r.amount)}`).join(", ")}`,
+        });
+      }
       const [[company], [client]] = await Promise.all([
         tx.select().from(schema.companies).where(eq(schema.companies.id, bill.companyId)),
         tx.select().from(schema.clients).where(eq(schema.clients.id, bill.clientId)),
@@ -104,11 +143,64 @@ export async function recordPayment(input: {
         summary: `a payment of ${inr(amount)} on ${bill.number}${input.notes ? ` (${text(input.notes, 100)})` : ""}, receipt ${receiptNumber}`,
         detail: { billId: bill.id, amount, ...(onDocument ? { advance: true } : {}) },
       });
-      return { id: payment.id, receiptNumber };
+      // On a quotation or proforma: which confirmation this payment makes (by date, so a late entry for an earlier date takes its place), and what was in by then.
+      let confirmation: { no: number; received: number } | null = null;
+      if (onDocument) {
+        const taken = await tx
+          .select({ id: schema.payments.id, amount: schema.payments.amount })
+          .from(schema.payments)
+          .where(and(eq(schema.payments.forBillId, bill.id), eq(schema.payments.status, "active")))
+          .orderBy(asc(schema.payments.paidOn), asc(schema.payments.createdAt));
+        const at = taken.findIndex((p) => p.id === payment.id);
+        confirmation = { no: at + 1, received: round2(taken.slice(0, at + 1).reduce((sum, p) => sum + Number(p.amount), 0)) };
+      }
+      return { id: payment.id, receiptNumber, confirmation };
     });
 
     refresh();
     return saved;
+  });
+}
+
+/*
+  The payment plan of a confirmed booking: a quotation is issued without one,
+  and once the advance is in, a plan can be added (or changed, or cleared) for
+  the rest. Every booking confirmation prints it from then on, each instalment
+  marked against the money received up to that confirmation. Nothing else on
+  the quotation changes.
+*/
+export async function savePaymentPlan(input: { billId: string; schedule: ScheduleRow[] }) {
+  return run(async () => {
+    const user = await requireUser();
+    if (!isUuid(input.billId)) throw new UserError("That booking could not be found.");
+    const schedule = cleanSchedule(input.schedule);
+    await db.transaction(async (tx) => {
+      const [bill] = await tx.select().from(schema.bills).where(eq(schema.bills.id, input.billId)).for("update");
+      if (!bill) throw new UserError("That booking could not be found.");
+      if (bill.isSale || (await issuedLayout(tx, bill)) !== "quotation") throw new UserError("A payment plan goes on a booking (a paid quotation).");
+      if (bill.status !== "final") throw new UserError("This is no longer active.");
+      if ((await documentReceived(tx, bill.id)) <= 0.004) {
+        throw new UserError("Record the advance first. The plan is for the rest.");
+      }
+      // Removing the plan is an empty list; otherwise it covers the whole total.
+      if (schedule.length) checkPlanTotal(schedule, Number(bill.total));
+      const data = (bill.data ?? {}) as Record<string, unknown>;
+      await tx
+        .update(schema.bills)
+        .set({ data: { ...data, schedule }, updatedBy: user.id })
+        .where(eq(schema.bills.id, bill.id));
+      await logActivity(tx, {
+        userId: user.id,
+        action: "updated",
+        entity: "bill",
+        entityId: bill.id,
+        summary: schedule.length
+          ? `the payment plan on ${bill.number}: ${schedule.map((r) => `${r.label || "Instalment"} ${inr(r.amount)}`).join(", ")}`
+          : `the payment plan on ${bill.number}: removed`,
+      });
+    });
+    refresh();
+    return { count: schedule.length };
   });
 }
 
@@ -309,6 +401,7 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
           nights: l.nights,
           quantity: l.quantity,
           rate: l.rate,
+          discountedRate: l.discountedRate,
           amount: l.amount,
         })),
       );

@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import Link from "@/components/link";
 import { redirect } from "next/navigation";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -7,7 +6,7 @@ import { requireUser } from "@/lib/session";
 import { addDays, todayISO } from "@/lib/format";
 import { isUuid } from "@/lib/result";
 import { inventoryInBills } from "@/lib/features";
-import { EmptyState, ListSkeleton, PageHeader } from "@/components/ui";
+import { EmptyState, PageHeader } from "@/components/ui";
 import { userName } from "@/server/activity";
 import { nights, summariseStay, type StayAvailability } from "@/server/availability";
 import { pictureUrls } from "@/server/bill-doc";
@@ -243,6 +242,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
             nights: l.nights ?? 1,
             quantity: Number(l.quantity),
             rate: Number(l.rate),
+            discountedRate: l.discountedRate ? Number(l.discountedRate) : 0,
           };
         }),
         availability,
@@ -276,15 +276,6 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
 
 export default function BillGeneratorPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <Suspense
-      fallback={
-        <>
-          <PageHeader title="New bill" description={DESCRIPTION} />
-          <ListSkeleton />
-        </>
-      }
-    >
-      <GeneratorContent searchParams={searchParams} />
-    </Suspense>
+    <GeneratorContent searchParams={searchParams} />
   );
 }

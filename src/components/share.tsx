@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ShareNetwork, WhatsappLogo } from "@phosphor-icons/react";
 import { cx } from "@/components/ui";
-import { fmtDateLong, inr } from "@/lib/format";
+import { fmtDateLong, inr, round2 } from "@/lib/format";
 
 /** Digits only, with India's 91 in front of a 10-digit number, as WhatsApp needs. */
 export function waNumber(phone: string) {
@@ -32,6 +32,31 @@ export function receiptMessage(
       (payment.receiptNumber ? ` Receipt ${payment.receiptNumber} is attached.` : ""),
     "",
     who.company,
+  ].join("\n");
+}
+
+/** The message sent with a booking confirmation: what came in with its payment, and what is left. */
+export function confirmationMessage(m: {
+  greeting: string;
+  company: string;
+  /** The booking's number. */
+  number: string;
+  /** Which confirmation: 1, 2... */
+  no: number;
+  amount: number;
+  /** Received up to and including this payment. */
+  received: number;
+  total: number;
+}) {
+  const balance = Math.max(round2(m.total - m.received), 0);
+  return [
+    m.greeting,
+    "",
+    `Thank you. We have received ${inr(m.amount)}` + (m.received > m.amount + 0.004 ? ` (${inr(m.received)} of ${inr(m.total)} so far).` : "."),
+    balance > 0.004 ? `Balance due: ${inr(balance)}.` : "Your booking is fully paid.",
+    `Please find booking confirmation ${m.no} for ${m.number} attached.`,
+    "",
+    m.company,
   ].join("\n");
 }
 

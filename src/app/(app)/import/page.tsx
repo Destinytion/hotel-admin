@@ -1,6 +1,5 @@
-import { Suspense } from "react";
 import { requireUser } from "@/lib/session";
-import { ListSkeleton, PageHeader } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import { ImportClient } from "./import-client";
 import { inventoryScreen } from "@/lib/features";
 
@@ -23,9 +22,7 @@ export default function ImportPage({ searchParams }: { searchParams: SearchParam
         title="Import from a spreadsheet"
         description="Add clients from a spreadsheet."
       />
-      <Suspense fallback={<ListSkeleton />}>
-        <ImportContent searchParams={searchParams} />
-      </Suspense>
+      <ImportContent searchParams={searchParams} />
     </>
   );
 }
