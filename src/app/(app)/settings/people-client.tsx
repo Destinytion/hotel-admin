@@ -6,7 +6,7 @@ import { SidePanel } from "@/components/side-panel";
 import { SignOutButton } from "@/components/sign-out-button";
 import { addPerson, changeMyPassword, removePerson, resetPassword } from "./people-actions";
 
-type Person = { id: string; name: string; email: string };
+type Person = { id: string; name: string; login: string; superadmin: boolean };
 
 type Panel =
   | { mode: "add" }
@@ -17,10 +17,13 @@ type Panel =
 export function PeopleClient({
   people,
   meId,
+  canManage,
   zoho,
 }: {
   people: Person[];
   meId: string;
+  /** A superadmin: can add and remove logins and reset passwords. */
+  canManage: boolean;
   /** True when "Sign in with Zoho" is switched on. */
   zoho: boolean;
 }) {
@@ -28,6 +31,7 @@ export function PeopleClient({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [superadmin, setSuperadmin] = useState(false);
   const [current, setCurrent] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -40,6 +44,7 @@ export function PeopleClient({
     setName("");
     setEmail("");
     setPassword("");
+    setSuperadmin(false);
     setCurrent("");
     setPanel(next);
   }
@@ -51,7 +56,7 @@ export function PeopleClient({
     setError("");
     const result =
       panel.mode === "add"
-        ? await addPerson({ name, email, password })
+        ? await addPerson({ name, email, password, superadmin })
         : panel.mode === "reset"
           ? await resetPassword({ userId: panel.person.id, password })
           : await changeMyPassword({ current, next: password });
@@ -59,7 +64,7 @@ export function PeopleClient({
     if (!result.ok) return setError(result.error);
     setNotice(
       panel.mode === "add"
-        ? zoho && !password
+        ? zoho && !password && email.includes("@")
           ? `${name.trim()} can now sign in with Zoho.`
           : `${name.trim()} can now sign in with that password.`
         : panel.mode === "reset"
@@ -91,11 +96,15 @@ export function PeopleClient({
       <div className="flex items-end justify-between gap-3 max-md:flex-col max-md:items-start">
         <div>
           <h2 className="text-body font-semibold text-fg">People with a login</h2>
-          <p className="text-ui text-fg-2">Everyone here sees and can change everything.</p>
+          <p className="text-ui text-fg-2">
+            {canManage ? "Everyone sees and can change everything. Only a superadmin adds or removes logins." : "Only a superadmin adds or removes logins."}
+          </p>
         </div>
-        <Button variant="primary" onClick={() => open({ mode: "add" })}>
-          Add person
-        </Button>
+        {canManage ? (
+          <Button variant="primary" onClick={() => open({ mode: "add" })}>
+            Add person
+          </Button>
+        ) : null}
       </div>
 
       {notice ? (
@@ -118,15 +127,16 @@ export function PeopleClient({
                 <p className="truncate text-body font-medium text-fg">
                   {p.name}
                   {isMe ? <span className="ml-2 font-normal text-fg-3">you</span> : null}
+                  {p.superadmin ? <span data-superadmin className="ml-2 rounded-full bg-sunken px-2 py-0.5 text-ui font-medium text-fg-2">Superadmin</span> : null}
                 </p>
-                <p className="truncate text-ui text-fg-3">{p.email}</p>
+                <p className="truncate text-ui text-fg-3">{p.login}</p>
               </div>
               {isMe ? (
                 <>
                   <Button onClick={() => open({ mode: "change" })}>Change my password</Button>
                   <SignOutButton />
                 </>
-              ) : removing === p.id ? (
+              ) : !canManage ? null : removing === p.id ? (
                 <>
                   <span className="text-ui text-fg-2">Remove this login?</span>
                   <Button onClick={() => setRemoving(null)} disabled={pending}>
@@ -176,14 +186,16 @@ export function PeopleClient({
                   <Input id="pp-name" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
                 </Field>
                 <Field
-                  label="Email"
+                  label="Email or username"
                   htmlFor="pp-email"
-                  hint={zoho ? "Their Zoho mail address. They sign in with this." : "They sign in with this."}
+                  hint={zoho ? "They sign in with this. A Zoho mail address also works with Sign in with Zoho." : "They sign in with this. A username: letters and digits, for example rohan."}
                 >
                   <Input
                     id="pp-email"
-                    type="email"
-                    inputMode="email"
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     autoComplete="off"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -222,6 +234,21 @@ export function PeopleClient({
                 onChange={(e) => setPassword(e.target.value)}
               />
             </Field>
+            {panel.mode === "add" ? (
+              <label className="flex items-start gap-2 text-body text-fg">
+                <input
+                  id="pp-superadmin"
+                  type="checkbox"
+                  className="mt-1 size-4"
+                  checked={superadmin}
+                  onChange={(e) => setSuperadmin(e.target.checked)}
+                />
+                <span>
+                  Superadmin
+                  <span className="block text-ui text-fg-2">Can add and remove logins and reset passwords.</span>
+                </span>
+              </label>
+            ) : null}
             {panel.mode === "reset" ? (
               <p className="text-ui text-fg-2">
                 {panel.person.name} will be signed out everywhere and must sign in with the new password.

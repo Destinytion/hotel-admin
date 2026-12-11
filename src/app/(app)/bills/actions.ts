@@ -11,7 +11,7 @@ import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/r
 import { assertBookingFits, documentReceived } from "@/server/bookings";
 import { checkPaidOn } from "@/server/paid-on";
 import { quotationNote } from "@/lib/doc-styles";
-import { asLayout, defaultSchedule, readSchedule, type Layout } from "@/lib/bill-document";
+import { asLayout, type Layout } from "@/lib/bill-document";
 
 /** The note a format starts with, from the user's own formats; a quotation's letter depends on the company's style. */
 const starterNote = (layout: Layout, docStyle: string) => (layout === "quotation" ? quotationNote(docStyle) : "");
@@ -228,8 +228,8 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
   /*
     What changes with the format. A quotation's letter and a proforma's
     payment note belong to that document, so the new one starts with its own
-    note instead; a bill's note is kept. A quotation gets its usual payment
-    schedule and is signed by whoever makes it.
+    note instead; a bill's note is kept. A quotation is signed by whoever
+    makes it, and has no payment plan.
   */
   const fromLayout = asLayout(fromFormat?.layout);
   const old = (bill.data ?? {}) as Record<string, unknown>;
@@ -250,16 +250,14 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
     const notes = typeof old.notes === "string" ? old.notes.trim() : "";
     if (!notes || fromLayout === "proforma" || fromLayout === "quotation") data.notes = starterNote(toLayout, company?.docStyle ?? "classic");
     if (toLayout === "quotation") {
-      if (!readSchedule(old).length) data.schedule = defaultSchedule();
       const details = (old.details && typeof old.details === "object" ? old.details : {}) as Record<string, unknown>;
       data.details = {
         ...details,
         signName: details.signName || user.name,
         signPhone: details.signPhone || company?.phone || "",
       };
-    } else {
-      data.schedule = [];
     }
+    data.schedule = [];
   }
 
   // A second click while the first draft was still opening used to make a second

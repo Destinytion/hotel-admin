@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { and, count, eq, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { auth, MIN_PASSWORD_LENGTH, zohoEnabled } from "@/lib/auth";
-import { getSession, requireUser } from "@/lib/session";
+import { getSession, requireSuperadmin, requireUser, usernameEmail } from "@/lib/session";
 import { run, text, UserError } from "@/lib/result";
 import { logActivity } from "@/server/activity";
 
@@ -18,27 +18,42 @@ function checkPassword(password: unknown): string {
 
 const hashPassword = async (password: string) => (await auth.$context).password.hash(password);
 
-/** Everyone with a login is an owner, so any of them can add another person. */
-export async function addPerson(input: { name: string; email: string; password: string }) {
+/*
+  Only a superadmin adds people. `email` is what they will sign in with: an
+  email address, or a username (anything without an "@"). `superadmin` lets the
+  new person manage logins too; everyone else is staff.
+*/
+export async function addPerson(input: { name: string; email: string; password: string; superadmin?: boolean }) {
   return run(async () => {
-    const me = await requireUser();
+    const me = await requireSuperadmin();
     const name = text(input.name, 100);
-    const email = text(input.email, 200).toLowerCase();
+    const login = text(input.email, 200).toLowerCase();
     if (!name) throw new UserError("Enter the person's name.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new UserError("Enter a valid email address.");
+    const byUsername = !login.includes("@");
+    if (byUsername && !/^[a-z0-9_.]{3,30}$/.test(login)) {
+      throw new UserError("A username is 3 to 30 letters, digits, dots or underscores, for example rohan.");
+    }
+    if (!byUsername && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(login)) throw new UserError("Enter a valid email address.");
+    const email = byUsername ? usernameEmail(login) : login;
     // With Zoho sign-in on, a person can be added by email alone and use Zoho to get in.
-    const zohoOnly = zohoEnabled() && !input.password;
+    const zohoOnly = !byUsername && zohoEnabled() && !input.password;
     const password = zohoOnly ? "" : checkPassword(input.password);
 
     const [existing] = await db
       .select({ id: schema.users.id })
       .from(schema.users)
-      .where(eq(schema.users.email, email));
-    if (existing) throw new UserError(`${email} already has a login.`);
+      .where(byUsername ? eq(schema.users.username, login) : eq(schema.users.email, email));
+    if (existing) throw new UserError(`${login} already has a login.`);
 
     const ctx = await auth.$context;
     const user = await ctx.internalAdapter.createUser(
-      { name, email, emailVerified: true, role: "admin" },
+      {
+        name,
+        email,
+        emailVerified: true,
+        role: input.superadmin ? "admin" : "staff",
+        ...(byUsername ? { username: login, displayUsername: login } : {}),
+      },
       { method: "admin" },
     );
     if (!zohoOnly) {
@@ -62,10 +77,10 @@ export async function addPerson(input: { name: string; email: string; password: 
   });
 }
 
-/** Removes someone's login. Their bills and other records stay. */
+/** Removes someone's login. Their bills and other records stay. Superadmin only. */
 export async function removePerson(userId: string) {
   return run(async () => {
-    const me = await requireUser();
+    const me = await requireSuperadmin();
     if (typeof userId !== "string" || !userId) throw new UserError("That person could not be found.");
     if (userId === me.id) throw new UserError("You cannot remove your own login.");
 
@@ -91,10 +106,10 @@ export async function removePerson(userId: string) {
   });
 }
 
-/** Sets a new password for someone who forgot theirs, and signs them out everywhere. */
+/** Sets a new password for someone who forgot theirs, and signs them out everywhere. Superadmin only. */
 export async function resetPassword(input: { userId: string; password: string }) {
   return run(async () => {
-    const me = await requireUser();
+    const me = await requireSuperadmin();
     if (typeof input.userId !== "string" || !input.userId) {
       throw new UserError("That person could not be found.");
     }

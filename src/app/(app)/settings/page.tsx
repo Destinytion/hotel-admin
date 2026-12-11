@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { asc, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { zohoEnabled } from "@/lib/auth";
-import { requireUser } from "@/lib/session";
+import { isStandInEmail, isSuperadmin, requireUser } from "@/lib/session";
 import { pictureUrls } from "@/server/bill-doc";
 import { ListSkeleton, PageHeader } from "@/components/ui";
 import { CompaniesClient } from "./companies-client";
@@ -26,7 +26,13 @@ async function SettingsContent() {
       .from(schema.formats)
       .orderBy(asc(schema.formats.createdAt), asc(schema.formats.name)),
     db
-      .select({ id: schema.users.id, name: schema.users.name, email: schema.users.email })
+      .select({
+        id: schema.users.id,
+        name: schema.users.name,
+        email: schema.users.email,
+        username: schema.users.displayUsername,
+        role: schema.users.role,
+      })
       .from(schema.users)
       .orderBy(asc(schema.users.createdAt)),
     db.select().from(schema.services).orderBy(asc(sql`lower(${schema.services.name})`)),
@@ -59,7 +65,18 @@ async function SettingsContent() {
         services={services.map((s) => ({ id: s.id, name: s.name, details: s.details, rate: Number(s.rate) }))}
       />
 
-      <PeopleClient people={users} meId={me.id} zoho={zohoEnabled()} />
+      <PeopleClient
+        people={users.map((u) => ({
+          id: u.id,
+          name: u.name,
+          // A username login shows its username, never the stand-in address.
+          login: isStandInEmail(u.email) ? `Username: ${u.username ?? u.email.split("@")[0]}` : u.email,
+          superadmin: isSuperadmin(u),
+        }))}
+        meId={me.id}
+        canManage={isSuperadmin(me)}
+        zoho={zohoEnabled()}
+      />
 
       <PasskeysClient />
     </>

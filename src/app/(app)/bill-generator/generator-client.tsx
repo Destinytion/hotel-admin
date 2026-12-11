@@ -29,7 +29,6 @@ import {
   billTotals,
   cleanMembers,
   cleanRegistration,
-  defaultSchedule,
   emptyDetails,
   gstinOptional,
   hasField,
@@ -257,7 +256,7 @@ function GeneratorForm({
   const [billId, setBillId] = useState(draft?.id);
   const [version, setVersion] = useState(draft?.version);
   const [companyId, setCompanyId] = useState(firstCompany.id);
-  // A new quotation (from Home) starts with the quotation's letter, schedule and signer, as switching to it would.
+  // A new quotation (from Home) starts with the quotation's letter and signer, as switching to it would.
   const startFormat = initialLayout ? firstCompany.formats.find((f) => f.layout === initialLayout) : undefined;
   const startsAsQuote = !draft && startFormat?.layout === "quotation";
   const [formatId, setFormatId] = useState(draft?.formatId ?? startFormat?.id ?? firstCompany.formats[0]?.id ?? "");
@@ -279,7 +278,7 @@ function GeneratorForm({
       (startsAsQuote ? { ...emptyDetails(), signName: options.myName, signPhone: firstCompany.phone } : emptyDetails()),
   );
   const [notes, setNotes] = useState(draft?.notes ?? (startsAsQuote ? quotationNote(firstCompany.docStyle) : ""));
-  const [schedule, setSchedule] = useState<ScheduleRow[]>(draft?.schedule ?? (startsAsQuote ? defaultSchedule() : []));
+  const [schedule, setSchedule] = useState<ScheduleRow[]>(draft?.schedule ?? []);
   const [lines, setLines] = useState<Line[]>(draft?.lines ?? []);
   const [availability, setAvailability] = useState<Record<number, StayAvailability | undefined>>(
     draft?.availability ?? {},
@@ -331,7 +330,7 @@ function GeneratorForm({
 
   /*
     Switching format brings in what the user's own format starts with: the
-    quotation's letter, schedule and sign-off.
+    quotation's letter and sign-off.
     Leaving it takes back only what was never edited.
   */
   /** The letter has not been typed in: empty, or one of the letters a quotation starts with. */
@@ -344,7 +343,6 @@ function GeneratorForm({
     const next = company.formats.find((f) => f.id === id)?.layout;
     if (letterUntouched(notes)) setNotes(next === "quotation" ? quotationNote(company.docStyle) : "");
     if (next === "quotation") {
-      if (!schedule.length) setSchedule(defaultSchedule());
       setDetails((d) => ({
         ...d,
         signName: d.signName || options.myName,
@@ -518,7 +516,7 @@ function GeneratorForm({
     notes,
     details,
     showGstin,
-    schedule: quote ? schedule : [],
+    schedule: has("schedule") ? schedule : [],
     lines: (skipUnfinished ? lines.filter((l) => !unfinished(l)) : lines).map((l) => ({
       kind: l.kind,
       manual: l.manual,

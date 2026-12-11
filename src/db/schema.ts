@@ -36,8 +36,17 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
-  // Everyone is an admin today. The column exists for a restricted login later.
+  /*
+    "admin" (or "superadmin") is a superadmin: everything, including adding and removing logins
+    and resetting passwords. "staff" can do everything else. Logins made
+    before roles existed are all "admin".
+  */
   role: text("role").notNull().default("admin"),
+  // Sign-in name for a login without an email address (lower case). Such a
+  // login gets a stand-in address, see usernameEmail in lib/session.ts.
+  username: text("username").unique(),
+  // The username as typed, for showing.
+  displayUsername: text("display_username"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

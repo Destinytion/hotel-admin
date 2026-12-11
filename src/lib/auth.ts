@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
+import { username } from "better-auth/plugins/username";
 import { passkey } from "@better-auth/passkey";
 import { db, schema } from "@/db";
 
@@ -91,10 +92,12 @@ export const auth = betterAuth({
     enabled: true,
     customRules: {
       "/sign-in/email": { window: 60, max: 10 },
+      "/sign-in/username": { window: 60, max: 10 },
       "/sign-in/social": { window: 60, max: 10 },
       "/passkey/verify-authentication": { window: 60, max: 10 },
     },
   },
   // nextCookies must stay last: it lets server actions set the session cookie.
-  plugins: [...zoho, fingerprint, nextCookies()],
+  // Some people sign in with a username instead of an email (added in Settings).
+  plugins: [...zoho, fingerprint, username({ minUsernameLength: 3, maxUsernameLength: 30 }), nextCookies()],
 });

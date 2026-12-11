@@ -18,17 +18,19 @@ export function LoginForm({ primary = true }: { primary?: boolean }) {
     setError("");
     setPending(true);
 
-    const { error: failure } = await authClient.signIn.email({
-      email: String(form.get("email") ?? "").trim().toLowerCase(),
-      password: String(form.get("password") ?? ""),
-    });
+    // An "@" means an email; anything else is a username.
+    const login = String(form.get("email") ?? "").trim().toLowerCase();
+    const password = String(form.get("password") ?? "");
+    const { error: failure } = login.includes("@")
+      ? await authClient.signIn.email({ email: login, password })
+      : await authClient.signIn.username({ username: login, password });
 
     if (failure) {
       setPending(false);
       setError(
         failure.status === 429
           ? "Too many attempts. Wait a minute and try again."
-          : "The email or password is not right.",
+          : "The email, username or password is not right.",
       );
       return;
     }
@@ -40,13 +42,15 @@ export function LoginForm({ primary = true }: { primary?: boolean }) {
     // method="post" keeps the password out of the address bar if the form is
     // submitted before the page has finished loading its script.
     <form onSubmit={onSubmit} method="post" className="flex flex-col gap-4" noValidate>
-      <Field label="Email" htmlFor="email">
+      <Field label="Email or username" htmlFor="email">
         <Input
           id="email"
           name="email"
-          type="email"
+          type="text"
           autoComplete="username"
-          inputMode="email"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           required
           autoFocus
         />
@@ -74,7 +78,7 @@ export function LoginForm({ primary = true }: { primary?: boolean }) {
       */}
       {forgot ? (
         <p role="status" data-forgot className="text-ui text-fg-2">
-          Ask the superadmin or another owner to set a new one for you in Settings, under People with a login, with Reset password.
+          Ask the superadmin to set a new one for you in Settings, under People with a login, with Reset password.
           If your email is a Zoho mail address, you can also use Sign in with Zoho.
         </p>
       ) : (

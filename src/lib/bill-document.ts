@@ -163,7 +163,8 @@ const FORMAT_FIELDS: Record<Layout, FormatField[]> = {
   // GST is on the Non-GST bill too, at the user's request: a GST line prints only when a rate is given.
   "non-gst": ["bookingRef", "placeOfSupply", "hotelName", "checkIn", "checkOut", "members", "tax", "discount"],
   proforma: ["bookingRef", "clientGstin", "hotelName", "hotelAddress", "checkIn", "checkOut", "members", "tax", "discount", "notes"],
-  quotation: ["bookingRef", "eventName", "hotelName", "checkIn", "checkOut", "members", "tax", "discount", "notes", "schedule", "signatory"],
+  // No payment plan on a quotation any more, at the user's request. Ones issued with a plan still print it.
+  quotation: ["bookingRef", "eventName", "hotelName", "checkIn", "checkOut", "members", "tax", "discount", "notes", "signatory"],
 };
 
 /*

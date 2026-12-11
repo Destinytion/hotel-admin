@@ -63,7 +63,7 @@ async function lastLine() {
 }
 
 /** Fills in a new document on the New bill screen and issues it; returns its id. */
-async function makeDocument({ layout, client, phone, event, team, total: wantRooms = 10, schedule }) {
+async function makeDocument({ layout, client, phone, event, team, total: wantRooms = 10 }) {
   await me.goto(layout === "quotation" ? "/bill-generator?format=quotation" : "/bill-generator");
   if (layout !== "quotation") await me.setValue("#format", FMT[layout]);
   await me.setValue("#client", client);
@@ -88,12 +88,6 @@ async function makeDocument({ layout, client, phone, event, team, total: wantRoo
   await me.setValue(`#${item}-desc`, "Airport transfer\nTempo Traveller, both ways");
   await me.setValue(`#${item}-qty`, 2);
   await me.setValue(`#${item}-rate`, 4500);
-  if (schedule) {
-    for (const [i, row] of schedule.entries()) {
-      if (row.amount !== undefined) await me.setValue(`#sch-${i}-amount`, row.amount);
-      if (row.dueOn) await me.setValue(`#sch-${i}-date`, row.dueOn);
-    }
-  }
   await me.click("Submit");
   await me.clickSel("[data-create]");
   if (!(await me.waitFor("/^\\/bills\\/[0-9a-f-]{36}$/.test(location.pathname)", 40000))) {
@@ -133,35 +127,36 @@ try {
     client: Q_CLIENT,
     phone: "98765 43210",
     event: "Baja 2027",
-    schedule: [{ amount: 7000 }, { amount: 20000, dueOn: addDays(today, 3) }, {}],
   });
   const q = await one("select number, total::float8 as total, data from bills where id = $1", [qId]);
-  // The 3rd instalment takes whatever is left.
   record("quotation issued with a Q number", /\/Q\//.test(q.number), q.number);
   record("status is Issued", (await status()).includes("Issued"));
   let text = await docText(qId);
-  record("its PDF says QUOTATION, the event and the advance needed", text.includes("QUOTATION") && text.includes("Baja 2027") && text.includes("Advance needed to confirm your booking: ₹7,000"));
+  record("its PDF says QUOTATION and the event", text.includes("QUOTATION") && text.includes("Baja 2027"));
   record("no GSTIN on the quotation", !text.includes("GSTIN"));
   record("Booking Details filled from the charges", text.includes("10 × Deluxe Room (triple sharing") && text.includes("Includes Airport transfer"));
-  record("the 2nd instalment shows its due date", text.includes(`Due by`), text.match(/2nd Installment[^3]*/)?.[0]?.slice(0, 60));
+  record("a quotation has no payment plan", !/Payment Schedule|Advance needed|Installment/i.test(text));
+  await me.goto("/bill-generator?format=quotation");
+  await me.ready("#client");
+  record("and a new quotation's form has no payment plan", !(await me.eval("Boolean(document.getElementById('schedule-heading'))")));
   await me.goto("/");
   record("Home lists it under Enquiries", await me.sees(q.number.split("/").pop()) || (await me.eval("document.body.innerText")).includes("Baja 2027"));
 
   // ======================================================================
   section("2. Advance received: booking confirmed");
   await me.goto(`/bills/${qId}`);
-  await pay({ ref: "UTR-ADV-1" });
+  await pay({ amount: 7000, ref: "UTR-ADV-1" });
   const p1 = await one("select receipt_number, amount::float8 as amount, notes, kind, for_bill_id from payments where for_bill_id = $1 order by created_at limit 1", [qId]);
-  record("payment recorded on the quotation as the 1st instalment", p1?.amount === 7000 && p1.notes === "1st Installment", `${p1?.amount} ${p1?.notes}`);
+  record("payment of ₹7,000 recorded on the quotation", p1?.amount === 7000, `${p1?.amount} ${p1?.notes}`);
   await me.goto(`/bills/${qId}`);
   record("status is now Confirmed", (await status()).includes("Confirmed"));
   text = await docText(qId);
   record("the PDF is now a BOOKING CONFIRMATION", text.includes("BOOKING CONFIRMATION"));
-  record("it shows the 1st as received and the balance", text.includes("✓ Received") && text.includes(`Received so far ₹7,000 of ${inr(q.total)}`));
+  record("still no payment plan on it", !/Payment Schedule|Installment/i.test(text));
   record("it is numbered as a booking and its letter says confirmation", text.includes("BOOKING NO.") && text.includes("Below is the confirmation"));
   const r1 = await pdfText((await me.fetchFile(`/api/receipts/${(await one("select id from payments where for_bill_id = $1 order by created_at limit 1", [qId])).id}`)).bytes);
   // A receipt says what was received: no bill total and no balance on it.
-  record("receipt 1 names the quotation and the instalment, and no balance", r1.includes(q.number) && r1.includes("1st Installment") && !r1.includes(inr(q.total - 7000)), p1.receipt_number);
+  record("receipt 1 names the quotation, and no balance", r1.includes(q.number) && !r1.includes(inr(q.total - 7000)), p1.receipt_number);
   record("a receipt is only a receipt: no payment plan on it", !/payment plan/i.test(r1) && !r1.includes("Installment 2") && !r1.includes("2nd Installment"));
   record("WhatsApp message says the booking is confirmed", (await me.eval("decodeURIComponent(document.querySelector('[data-whatsapp]')?.href ?? '')")).includes("Your booking is confirmed"));
 
@@ -169,17 +164,17 @@ try {
   section("3. Home");
   await me.goto("/");
   const home = await me.eval("document.body.innerText");
-  record("Today reminds about the 2nd instalment", home.includes("2nd Installment of ₹20,000"));
+  record("no instalment reminder without a plan", !home.includes("2nd Installment"));
   record("To collect counts the confirmed booking", home.includes("confirmed booking"));
   record("it is no longer waiting under Enquiries", !home.includes("Baja 2027") || home.indexOf("Baja 2027") < home.indexOf("Enquiries"));
 
   // ======================================================================
-  section("4. 2nd instalment");
+  section("4. 2nd payment");
   await me.goto(`/bills/${qId}`);
-  await pay({ mode: "Bank transfer", ref: "UTR-2ND" });
+  await pay({ amount: 20000, mode: "Bank transfer", ref: "UTR-2ND" });
   record("after a payment on a quotation, the panel offers to send the confirmation and the receipt", /Send confirmation/.test(paidPanels.at(-1) ?? "") && /Send receipt/.test(paidPanels.at(-1) ?? ""), (paidPanels.at(-1) ?? "").replace(/\n+/g, " | "));
   const paidQ = (await one("select coalesce(sum(amount),0)::float8 as s from payments where for_bill_id = $1 and status='active'", [qId])).s;
-  record("2nd instalment recorded (₹20,000)", paidQ === 27000, inr(paidQ));
+  record("2nd payment recorded (₹20,000)", paidQ === 27000, inr(paidQ));
   const p2 = await one("select id from payments where for_bill_id = $1 order by created_at desc limit 1", [qId]);
   const r2 = await pdfText((await me.fetchFile(`/api/receipts/${p2.id}`)).bytes);
   record("receipt 2 is only a receipt: no plan, no totals, no balance", !/payment plan/i.test(r2) && !/balance due/i.test(r2) && !/received so far/i.test(r2) && r2.replace(/\s+/g, "").includes(inr(20000)));
@@ -258,9 +253,9 @@ try {
 
   // ======================================================================
   section("9. A payment entered by mistake is cancelled");
-  const cId = await makeDocument({ layout: "quotation", client: `Dry Run Mistake Team ${RUN}`, phone: "90000 33333", event: "Mistake check", schedule: [{ amount: 5000 }] });
+  const cId = await makeDocument({ layout: "quotation", client: `Dry Run Mistake Team ${RUN}`, phone: "90000 33333", event: "Mistake check" });
   await me.goto(`/bills/${cId}`);
-  await pay({});
+  await pay({ amount: 5000 });
   await me.goto(`/bills/${cId}`);
   record("confirmed after the payment", (await status()).includes("Confirmed"));
   await me.click("Cancel payment");
@@ -286,9 +281,9 @@ try {
   // ======================================================================
   section("11. Declined after paying: the money stays as the client's credit");
   const C2 = `Dry Run Credit Team ${RUN}`;
-  const xId = await makeDocument({ layout: "quotation", client: C2, phone: "90000 44444", event: "Credit check", schedule: [{ amount: 6000 }] });
+  const xId = await makeDocument({ layout: "quotation", client: C2, phone: "90000 44444", event: "Credit check" });
   await me.goto(`/bills/${xId}`);
-  await pay({});
+  await pay({ amount: 6000 });
   await me.click("More");
   await me.click("Mark as declined");
   await me.click("Yes, declined");
@@ -305,9 +300,9 @@ try {
 
   // ======================================================================
   section("12. Converted at a lower price than was paid");
-  const lId = await makeDocument({ layout: "quotation", client: `Dry Run Lower Price ${RUN}`, phone: "90000 55555", event: "Lower check", total: 2, schedule: [{ amount: 9000 }] });
+  const lId = await makeDocument({ layout: "quotation", client: `Dry Run Lower Price ${RUN}`, phone: "90000 55555", event: "Lower check", total: 2 });
   await me.goto(`/bills/${lId}`);
-  await pay({});
+  await pay({ amount: 9000 });
   await me.goto(`/bills/${lId}`);
   await me.click("Convert to Non-GST Invoice");
   await me.waitFor("location.pathname === '/bill-generator'", 30000);

@@ -231,7 +231,7 @@ try {
   await second.waitFor("location.pathname === '/login'");
   record("the other person is signed out straight away", (await second.path()) === "/login");
   await second.signIn(SECOND.email, "second-pass-12345");
-  record("their old password no longer works", (await second.sees("The email or password is not right.")) && (await second.path()) === "/login");
+  record("their old password no longer works", (await second.sees("The email, username or password is not right.")) && (await second.path()) === "/login");
   await second.signIn(SECOND.email, "reset-pass-67890");
   await second.waitFor("location.pathname === '/'");
   record("the new password works", (await second.path()) === "/");
@@ -268,7 +268,7 @@ try {
   await second.waitFor("location.pathname === '/login'");
   record("the removed person is signed out", (await second.path()) === "/login");
   await second.signIn(SECOND.email, "my-own-pass-24680");
-  record("and can no longer sign in", (await second.sees("The email or password is not right.")) && (await second.path()) === "/login");
+  record("and can no longer sign in", (await second.sees("The email, username or password is not right.")) && (await second.path()) === "/login");
 
   await owner.goto("/activity");
   await owner.waitFor("document.querySelector('[data-activity] li')");
@@ -277,6 +277,34 @@ try {
     "every one of these changes is on the Activity screen with a name",
     /Owner One added a login for Second Owner/.test(activity) && /Owner One reset the password for Second Owner/.test(activity) && /Owner One removed the login for Second Owner/.test(activity) && /Second Owner changed their own password|Someone changed their own password/.test(activity),
   );
+
+  // =====================================================================
+  section("A login with a username, not a superadmin");
+  await owner.goto("/settings");
+  await owner.waitFor("document.querySelector('[data-people] li')");
+  record("the first login is a superadmin", await owner.eval(`Boolean(${row(OWNER.name)}?.querySelector('[data-superadmin]'))`));
+  await owner.click("Add person");
+  await owner.waitFor("document.getElementById('pp-name')");
+  await owner.setInput("#pp-name", "Third Person");
+  await owner.setInput("#pp-email", "Third_User");
+  await owner.setInput("#pp-password", "third-pass-13579");
+  await owner.submit("#people-form");
+  record("a person can be added with a username", (await owner.sees("Third Person can now sign in with that password.")) && (await owner.waitFor(row("Third Person"))));
+  record("their row shows the username, not an email", await owner.eval(`${row("Third Person")}.innerText.includes("Username: third_user") && !${row("Third Person")}.innerText.includes("@")`));
+  const third = await one("select role, username from users where name = 'Third Person'");
+  record("they are added as staff, not superadmin", third.role === "staff" && third.username === "third_user", `${third.role} ${third.username}`);
+  await second.signIn("third_user", "third-pass-13579");
+  await second.waitFor("location.pathname === '/'");
+  record("they sign in with the username and password", (await second.path()) === "/");
+  await second.goto("/settings");
+  await second.waitFor("document.querySelector('[data-people] li')");
+  record(
+    "staff see the people but cannot add, reset or remove logins",
+    await second.eval(`![...document.querySelectorAll('button')].some((b) => ['Add person', 'Reset password', 'Remove'].includes(b.innerText.trim())) && document.querySelector('[data-people]').innerText.includes('${OWNER.name}')`),
+  );
+  record("staff can still change their own password", await second.sees("Change my password"));
+  await second.eval(`document.querySelector('aside button[aria-label="Sign out"]').click()`);
+  await second.waitFor("location.pathname === '/login'");
 
   // =====================================================================
   section("The refresh goes quiet on an idle tab");
