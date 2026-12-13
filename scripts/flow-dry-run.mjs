@@ -411,6 +411,20 @@ try {
   const zip = await me.fetchFile(`/api/bills/month?month=${month}`);
   record("month ZIP downloads", zip.status === 200 && zip.bytes.subarray(0, 2).toString() === "PK", `${Math.round(zip.bytes.length / 1024)} KB`);
   const names = zip.bytes.toString("latin1").match(/(GST Bill|Non-GST Bill|Proforma Invoice|Quotation)\/[^\0]*?\.pdf/g) ?? [];
+  // Type: only the Non-GST bills, in the list, the header and the ZIP.
+  await me.setValue("[data-type-picker]", "non-gst");
+  await new Promise((r) => setTimeout(r, 400));
+  const typeCells = await me.eval("[...document.querySelectorAll('table tbody tr')].map((tr) => tr.cells[2].innerText.trim())");
+  record("Type: Non-GST bills shows only Non-GST bills", typeCells.length > 0 && typeCells.every((t) => t === "Non-GST bill"), typeCells.join(", "));
+  record("the header says so", /Non-GST bills? · /.test(await me.eval("document.querySelector('h1').parentElement.innerText")), await me.eval("document.querySelector('h1').parentElement.innerText"));
+  const typeZipHref = await me.eval("document.querySelector('[data-download-month]')?.getAttribute('href') ?? ''");
+  const typeZip = await me.fetchFile(typeZipHref);
+  const typeNames = typeZip.bytes.toString("latin1").match(/(GST Bill|Non-GST Bill|Proforma Invoice|Quotation)\/[^\0]*?\.pdf/g) ?? [];
+  record("its ZIP has only Non-GST bills", typeZipHref.includes("type=non-gst") && typeNames.length > 0 && typeNames.every((n) => n.startsWith("Non-GST Bill/")), `${new Set(typeNames).size} files`);
+  await me.shot("bills-type-desktop", true);
+  await me.clickSel("[data-clear-filters]");
+  record("Clear puts every filter back", await me.waitFor("document.querySelector('[data-type-picker]').value === 'all' && document.querySelector('[data-month-picker]').value === '' && !document.querySelector('[data-clear-filters]')"));
+  await me.setValue("[data-month-picker]", month);
   record("ZIP has folders per format", ["Quotation/", "Non-GST Bill/", "GST Bill/", "Proforma Invoice/"].every((f) => names.some((n) => n.startsWith(f))), `${new Set(names).size} files`);
   await me.goto("/payments");
   record("Payments page lists the receipts", (await me.eval("document.body.innerText")).includes("Dry Run"));
@@ -476,7 +490,7 @@ try {
 
   // Confirmed: every booking with money received on it (and so a confirmation), in one list.
   const confirmedIds = (await db.query("select b.id from bills b where b.status = 'final' and not b.is_sale and exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')")).rows.map((r) => r.id);
-  await me.eval("[...document.querySelectorAll('[role=group][aria-label=Status] button')].find((b) => b.innerText.trim() === 'Confirmed').click()");
+  await me.setValue("[data-status-picker]", "confirmed");
   await new Promise((r) => setTimeout(r, 400));
   const listed = async (rows) =>
     me.eval(`[...document.querySelectorAll(${JSON.stringify(rows)})].filter((r) => r.offsetParent).map((r) => ({ id: (r.querySelector('a[href^="/bills/"]')?.getAttribute('href') ?? '').split('/').pop(), status: (r.cells ? r.cells[5]?.innerText : r.innerText)?.trim() ?? '' }))`);
@@ -488,7 +502,7 @@ try {
   );
   record("and nothing else: each says Confirmed or Converted", confirmedRows.every((r) => /Confirmed|Converted/.test(r.status)), JSON.stringify(confirmedRows.map((r) => r.status)));
   await me.shot("bills-confirmed-desktop", true);
-  await me.eval("[...document.querySelectorAll('[role=group][aria-label=Status] button')].find((b) => b.innerText.trim() === 'All').click()");
+  await me.setValue("[data-status-picker]", "all");
   // On a phone: Confirmed in the Filter panel.
   await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await me.goto("/bills");
@@ -497,9 +511,12 @@ try {
   await me.waitFor("document.querySelector('[data-filter-sheet]')");
   await me.eval("[...document.querySelectorAll('[data-filter-sheet] button')].find((b) => b.innerText.trim() === 'Confirmed').click()");
   record("on a phone, the Filter panel has Confirmed and counts them", await me.waitFor(`document.querySelector('[data-filter-done]')?.innerText.trim() === ${JSON.stringify(confirmedIds.length === 1 ? "Show 1 bill" : `Show ${confirmedIds.length} bills`)}`), await me.eval("document.querySelector('[data-filter-done]')?.innerText"));
+  await me.shot("bills-filter-sheet-phone");
   await me.clickSel("[data-filter-done]");
   record("and lists them", await me.waitFor(`document.querySelectorAll('[data-phone-bills] li').length === ${confirmedIds.length}`));
   await me.shot("bills-confirmed-phone");
+  // The filters are kept on the device: start the next steps from none.
+  await me.eval("localStorage.removeItem('bills-filters')");
   await me.send("Emulation.clearDeviceMetricsOverride");
 
   // The Clients list says how many teams the college has.

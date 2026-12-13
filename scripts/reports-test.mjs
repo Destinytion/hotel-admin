@@ -527,7 +527,7 @@ try {
   const alphaOwed = alphaInvoices.reduce((s, b) => s + Math.max(b.total - paidOn(b.key), 0), 0);
   await goto("/bills");
   await ready("[data-company-picker]");
-  record("Bills has a company picker, with All companies first", (await ev("[...document.querySelectorAll('[data-company-picker] option')].map((o) => o.textContent).join('|')")).startsWith("All companies|"));
+  record("Bills has a Company filter, with All first", (await ev("[...document.querySelectorAll('[data-company-picker] option')].map((o) => o.textContent).join('|')")).startsWith("All|"));
   record("no totals while all companies show", !(await ev("Boolean(document.querySelector('[data-company-totals]'))")));
   await setSelect("[data-company-picker]", ids.co.A);
   await waitFor("document.querySelector('[data-company-totals]')");
@@ -572,7 +572,8 @@ try {
   // Picked once, kept on this device.
   await goto("/bills");
   record("the company picked is remembered", await waitFor(`document.querySelector('[data-company-picker]')?.value === ${j(ids.co.A)} && document.querySelector('[data-company-totals]')`));
-  await setSelect("[data-company-picker]", "");
+  // The month is kept too: Clear puts every filter back.
+  await ev("document.querySelector('[data-clear-filters]').click()");
   record("All companies brings every bill back", await waitFor(`document.querySelectorAll('table tbody tr').length === ${BILLS.length}`));
 } catch (error) {
   record(`script error: ${error.message}`, false);

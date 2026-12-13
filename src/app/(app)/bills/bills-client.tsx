@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/components/link";
 import { CompanyChip, EmptyState, Input, PageHeader, StatusBadge, cx } from "@/components/ui";
 import { billState, docName, stillDue } from "@/lib/bill-state";
 import { byDateHeading, fmtDate, fmtDateLong, inr } from "@/lib/format";
-import { Check, DownloadSimple, FunnelSimple, MagnifyingGlass, X } from "@phosphor-icons/react";
+import { CaretDown, DownloadSimple, FunnelSimple, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { createPortal } from "react-dom";
 import { useBackCloses } from "@/components/back-closes";
 
@@ -43,7 +43,37 @@ export type BillRow = {
 };
 
 const FILTERS = ["all", "draft", "final", "confirmed", "cancelled"] as const;
+type Status = (typeof FILTERS)[number];
 const FILTER_LABEL = { all: "All", draft: "Drafts", final: "Issued", confirmed: "Confirmed", cancelled: "Cancelled or declined" };
+
+/** Which of the four formats: the bill's layout. */
+const TYPES = ["all", "gst", "non-gst", "quotation", "proforma"] as const;
+type TypeFilter = (typeof TYPES)[number];
+const TYPE_LABEL: Record<Exclude<TypeFilter, "all">, string> = { gst: "GST bills", "non-gst": "Non-GST bills", quotation: "Quotations", proforma: "Proformas" };
+const TYPE_ONE: Record<Exclude<TypeFilter, "all">, string> = { gst: "GST bill", "non-gst": "Non-GST bill", quotation: "Quotation", proforma: "Proforma" };
+
+/** The filters kept on this device. */
+const FILTERS_KEY = "bills-filters";
+type Saved = { company?: string; type?: string; month?: string; status?: string; phone?: string };
+
+/** A computer's filter: "Type  GST bills ˅", blue once set. The select inside sizes to what it shows. */
+function FilterPill({ label, on, dot, children }: { label: string; on: boolean; dot?: string; children: React.ReactNode }) {
+  return (
+    <label
+      className={cx(
+        "relative inline-flex h-9 cursor-pointer items-center rounded-full border pl-3 text-body transition-colors duration-150",
+        on ? "border-accent bg-accent-soft" : "border-line bg-surface hover:bg-sunken",
+      )}
+    >
+      <span className={cx("pr-1.5", on ? "text-accent" : "text-fg-3")}>{label}</span>
+      {dot ? <span aria-hidden className="mr-1.5 size-2 shrink-0 rounded-full" style={{ backgroundColor: dot }} /> : null}
+      {children}
+      <CaretDown size={13} className={cx("pointer-events-none absolute right-3", on ? "text-accent" : "text-fg-3")} />
+    </label>
+  );
+}
+const pillSelect =
+  "h-full cursor-pointer appearance-none bg-transparent pr-8 font-semibold text-fg outline-none [field-sizing:content] focus-visible:underline";
 /** A booking with a confirmation: an issued quotation or proforma with money received on it, invoiced since or not. */
 const isConfirmed = (r: BillRow) => r.status === "final" && !r.isSale && r.confirmed;
 
@@ -253,71 +283,122 @@ function FoundByCollege({ rows }: { rows: BillRow[] }) {
 }
 
 export function BillsClient({ rows, today }: { rows: BillRow[]; today: string }) {
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
-  // Phone: its own chips, and a company chip once there is more than one company.
-  const [phoneFilter, setPhoneFilter] = useState<PhoneFilter>("all");
-  // The company picked (its id), or "" for all of them: the same on a computer and a phone.
+  // The filters: the same company, type and month on a computer and a phone; each screen has its own status list.
+  const [filter, setFilterState] = useState<Status>("all");
+  const [phoneFilter, setPhoneFilterState] = useState<PhoneFilter>("all");
   const [company, setCompanyState] = useState("");
-  const [month, setMonth] = useState("");
+  const [type, setTypeState] = useState<TypeFilter>("all");
+  const [month, setMonthState] = useState("");
   const [query, setQuery] = useState("");
-  // The companies these bills are from; with two or more, there is a company picker.
+  // Kept on this device until changed, so Bills opens as it was left.
+  const saved = useRef<Saved>({});
+  function remember(patch: Saved) {
+    saved.current = { ...saved.current, ...patch };
+    try {
+      localStorage.setItem(FILTERS_KEY, JSON.stringify(saved.current));
+    } catch {
+      // Storage can be off in private windows: the filters then last until the page is left.
+    }
+  }
+  function setFilter(v: Status) {
+    setFilterState(v);
+    remember({ status: v });
+  }
+  function setPhoneFilter(v: PhoneFilter) {
+    setPhoneFilterState(v);
+    remember({ phone: v });
+  }
+  function setCompany(v: string) {
+    setCompanyState(v);
+    remember({ company: v });
+  }
+  function setType(v: TypeFilter) {
+    setTypeState(v);
+    remember({ type: v });
+  }
+  function setMonth(v: string) {
+    setMonthState(v);
+    remember({ month: v });
+  }
+  // Read after the page shows, so the first draw matches the server's.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(FILTERS_KEY);
+      // Before all the filters were kept, only the company was.
+      const s: Saved = raw ? JSON.parse(raw) : { company: localStorage.getItem(COMPANY_KEY) ?? "" };
+      saved.current = s;
+      /* eslint-disable react-hooks/set-state-in-effect -- browser storage is only readable after the first draw */
+      if (typeof s.company === "string") setCompanyState(s.company);
+      if (TYPES.includes(s.type as TypeFilter)) setTypeState(s.type as TypeFilter);
+      if (typeof s.month === "string" && /^(\d{4}-\d{2})?$/.test(s.month)) setMonthState(s.month);
+      if (FILTERS.includes(s.status as Status)) setFilterState(s.status as Status);
+      if (PHONE_FILTERS.includes(s.phone as PhoneFilter)) setPhoneFilterState(s.phone as PhoneFilter);
+      /* eslint-enable react-hooks/set-state-in-effect */
+    } catch {
+      // Storage can be off in private windows, or hold something unreadable.
+    }
+  }, []);
+  // The companies these bills are from; with two or more, there is a company filter.
   const companies = [...new Map(rows.map((r) => [r.companyId, { id: r.companyId, name: r.company, initials: r.initials, color: r.color }])).values()];
   const twoCompanies = companies.length > 1;
   const picked = twoCompanies ? companies.find((c) => c.id === company) ?? null : null;
-  function setCompany(id: string) {
-    setCompanyState(id);
-    try {
-      if (id) localStorage.setItem(COMPANY_KEY, id);
-      else localStorage.removeItem(COMPANY_KEY);
-    } catch {
-      // Storage can be off in private windows: the pick then lasts until the page is left.
-    }
-  }
-  // The company picked last time on this device. Read after the page shows, so it matches the server's first draw.
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(COMPANY_KEY);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after the first draw
-      if (saved) setCompanyState(saved);
-    } catch {
-      // Storage can be off in private windows.
-    }
-  }, []);
   const ofCompany = picked ? rows.filter((r) => r.companyId === picked.id) : rows;
-  // The months that have bills, newest first.
+  // The months that have bills, newest first. A month kept from before that has none now counts as all months.
   const months = [...new Set(ofCompany.map((r) => r.billDate.slice(0, 7)))].sort().reverse();
-  const inView = ofCompany.filter((r) => (filter === "all" || (filter === "confirmed" ? isConfirmed(r) : r.status === filter)) && (!month || r.billDate.startsWith(month)));
+  const inMonth = months.includes(month) ? month : "";
+  // Company, type and month: what both screens share.
+  const narrowed = ofCompany.filter((r) => (type === "all" || r.layout === type) && (!inMonth || r.billDate.startsWith(inMonth)));
+  const inView = narrowed.filter((r) => filter === "all" || (filter === "confirmed" ? isConfirmed(r) : r.status === filter));
   // What a search looks through: the number, the client, the team and the event.
   const searchable = useMemo(() => new Map(rows.map((r) => [r.id, ` ${words([r.number ?? "", r.client, r.team, r.event].join(" "))} `])), [rows]);
   const asked = words(query);
   // Every word typed has to be there; "0042" finds DHE/N/26-27/0042, and so does the whole number.
-  const visible = asked ? inView.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : inView;
+  const found = (list: BillRow[]) => (asked ? list.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : list);
+  const visible = found(inView);
   // Drafts have no number yet, so they never go in a download. The ZIP is the whole month, whatever is searched.
   const downloadable = inView.filter((r) => r.status !== "draft").length;
-  // Phone: its own chips, within the company picked.
-  const phoneInView = ofCompany.filter(PHONE_TEST[phoneFilter]);
-  const phoneRows = asked ? phoneInView.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : phoneInView;
+  // Phone: its own status chips, on top of the shared filters.
+  const phoneInView = narrowed.filter(PHONE_TEST[phoneFilter]);
+  const phoneRows = found(phoneInView);
   const phoneGroups = byDateHeading(phoneRows, (r) => r.billDate, today);
   // Phone: the Filter panel, and how many things are picked in it.
   const [sheet, setSheet] = useState(false);
   // Back on a phone closes the panel instead of leaving Bills.
   useBackCloses(sheet, () => setSheet(false));
-  const picks = (picked ? 1 : 0) + (phoneFilter !== "all" ? 1 : 0);
+  const picks = (picked ? 1 : 0) + (type !== "all" ? 1 : 0) + (inMonth ? 1 : 0) + (phoneFilter !== "all" ? 1 : 0);
+  const anySet = Boolean(picked) || type !== "all" || Boolean(inMonth) || filter !== "all";
+  function clearShared() {
+    setCompany("");
+    setType("all");
+    setMonth("");
+  }
   const tag = "inline-flex h-8 items-center gap-1.5 rounded-full bg-sunken pr-2 pl-3 text-ui font-medium text-fg-2";
-  const sheetGroup = "mt-3 mb-0.5 text-ui font-semibold uppercase tracking-[0.06em] text-fg-3";
-  const sheetOption = (on: boolean) =>
-    cx("flex h-12 w-full items-center gap-2.5 text-left text-[15px]", on ? "font-semibold text-fg" : "text-fg-2");
-  const downloadHref =
-    month && filter !== "draft"
-      ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : filter === "confirmed" ? "&status=confirmed" : ""}${picked ? `&company=${picked.id}` : ""}`
-      : null;
-  const shown = picked ? ofCompany.length : rows.length;
+  const sheetGroup = "mt-4 mb-2 text-ui font-semibold uppercase tracking-[0.06em] text-fg-3";
+  const sheetChip = (on: boolean) =>
+    cx(
+      "inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-body font-medium",
+      on ? "border-ink bg-ink text-on-ink" : "border-line bg-surface text-fg-2",
+    );
+  const params = [
+    filter === "final" || filter === "cancelled" || filter === "confirmed" ? `&status=${filter}` : "",
+    type !== "all" ? `&type=${type}` : "",
+    picked ? `&company=${picked.id}` : "",
+  ].join("");
+  const downloadHref = inMonth && filter !== "draft" ? `/api/bills/month?month=${inMonth}${params}` : null;
+  // "9 GST bills · December 2026 · AN Tours": what the company, type and month leave.
+  const description = [
+    narrowed.length === 1 ? `1 ${type === "all" ? "bill" : TYPE_ONE[type]}` : `${narrowed.length} ${type === "all" ? "bills" : TYPE_LABEL[type]}`,
+    inMonth ? monthLabel(inMonth) : "",
+    picked?.name ?? "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <>
       <PageHeader
         title="Bills"
-        description={`${shown === 1 ? "1 bill" : `${shown} bills`}${picked ? ` · ${picked.name}` : ""}`}
+        description={description}
         actions={
           // On a phone the + in the bottom bar does this.
           <Link href="/bill-generator" className={cx(newBillLink, "max-md:hidden")}>
@@ -339,33 +420,8 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
         </EmptyState>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6">
-            {/* Computer: the company first; everything below is then that company's. */}
-            {twoCompanies ? (
-              <label className="relative flex items-center max-md:hidden">
-                <span className="sr-only">Company</span>
-                {picked ? (
-                  <span aria-hidden className="pointer-events-none absolute left-2.5 size-2 rounded-full" style={{ backgroundColor: picked.color }} />
-                ) : null}
-                <select
-                  data-company-picker
-                  value={picked?.id ?? ""}
-                  onChange={(e) => setCompany(e.target.value)}
-                  className={cx(
-                    "h-11 rounded-md border bg-surface pr-2.5 text-body text-fg md:h-9",
-                    picked ? "border-accent pl-6 font-semibold" : "border-line pl-2.5",
-                  )}
-                >
-                  <option value="">All companies</option>
-                  {companies.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            <div className="flex w-full gap-2 md:w-72">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3 md:px-6">
+            <div className="flex w-full gap-2 md:w-64">
               <div className="relative min-w-0 flex-1">
                 <MagnifyingGlass size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-3" />
                 <Input
@@ -384,7 +440,7 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                   </span>
                 )}
               </div>
-              {/* Phone: one Filter button for what to show and which company. */}
+              {/* Phone: one Filter button for everything. */}
               <button
                 type="button"
                 data-phone-filter
@@ -399,6 +455,80 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                 {picks ? <span className="rounded-full bg-surface px-1.5 text-[11.5px] leading-[18px] text-fg">{picks}</span> : null}
               </button>
             </div>
+
+            {/* Computer: each filter is a pill that says what it is set to. */}
+            <div data-filter-pills className="contents max-md:hidden">
+              {twoCompanies ? (
+                <FilterPill label="Company" on={Boolean(picked)} dot={picked?.color}>
+                  <select data-company-picker value={picked?.id ?? ""} onChange={(e) => setCompany(e.target.value)} className={pillSelect}>
+                    <option value="">All</option>
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </FilterPill>
+              ) : null}
+              <FilterPill label="Type" on={type !== "all"}>
+                <select data-type-picker value={type} onChange={(e) => setType(e.target.value as TypeFilter)} className={pillSelect}>
+                  {TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t === "all" ? "All" : TYPE_LABEL[t]}
+                    </option>
+                  ))}
+                </select>
+              </FilterPill>
+              {/* Month: shows that month's bills, and lets them all be downloaded at once. */}
+              <FilterPill label="Month" on={Boolean(inMonth)}>
+                <select data-month-picker value={inMonth} onChange={(e) => setMonth(e.target.value)} className={pillSelect}>
+                  <option value="">All</option>
+                  {months.map((m) => (
+                    <option key={m} value={m}>
+                      {monthLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </FilterPill>
+              <FilterPill label="Show" on={filter !== "all"}>
+                <select data-status-picker value={filter} onChange={(e) => setFilter(e.target.value as Status)} className={pillSelect}>
+                  {FILTERS.map((f) => (
+                    <option key={f} value={f}>
+                      {FILTER_LABEL[f]}
+                    </option>
+                  ))}
+                </select>
+              </FilterPill>
+              {anySet ? (
+                <button
+                  type="button"
+                  data-clear-filters
+                  onClick={() => {
+                    clearShared();
+                    setFilter("all");
+                  }}
+                  className="h-9 px-1.5 text-body font-semibold text-accent"
+                >
+                  Clear
+                </button>
+              ) : null}
+              {downloadHref && downloadable > 0 ? (
+                <a
+                  href={downloadHref}
+                  download
+                  data-download-month
+                  className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken"
+                >
+                  <DownloadSimple size={16} />
+                  Download {downloadable} as ZIP
+                </a>
+              ) : (
+                <p className="ml-auto text-ui text-fg-3">
+                  {inMonth ? (filter === "draft" ? "Drafts are not downloaded: they have no number yet." : "") : "Pick a month to download its bills as a ZIP."}
+                </p>
+              )}
+            </div>
+
             {/* Phone: what is picked, each with an ✕ to drop it. */}
             {picks ? (
               <div data-phone-picks className="flex w-full flex-wrap gap-1.5 md:hidden">
@@ -406,6 +536,18 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                   <button type="button" onClick={() => setCompany("")} aria-label={`Show all companies, not only ${picked.name}`} className={tag}>
                     <span aria-hidden className="size-2 rounded-full" style={{ backgroundColor: picked.color }} />
                     {picked.name}
+                    <X size={13} />
+                  </button>
+                ) : null}
+                {type !== "all" ? (
+                  <button type="button" onClick={() => setType("all")} aria-label={`Show all types, not only ${TYPE_LABEL[type]}`} className={tag}>
+                    {TYPE_LABEL[type]}
+                    <X size={13} />
+                  </button>
+                ) : null}
+                {inMonth ? (
+                  <button type="button" onClick={() => setMonth("")} aria-label={`Show all months, not only ${monthLabel(inMonth)}`} className={tag}>
+                    {monthLabel(inMonth)}
                     <X size={13} />
                   </button>
                 ) : null}
@@ -434,8 +576,8 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                           <button
                             type="button"
                             onClick={() => {
+                              clearShared();
                               setPhoneFilter("all");
-                              setCompany("");
                             }}
                             className="h-11 px-1 text-body font-semibold text-accent"
                           >
@@ -444,38 +586,52 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                         ) : null}
                       </div>
                       <p className={sheetGroup}>Show</p>
-                      <ul className="divide-y divide-line">
+                      <div className="flex flex-wrap gap-2">
                         {PHONE_FILTERS.map((f) => (
-                          <li key={f}>
-                            <button type="button" aria-pressed={phoneFilter === f} onClick={() => setPhoneFilter(f)} className={sheetOption(phoneFilter === f)}>
-                              {PHONE_LABEL[f]}
-                              {phoneFilter === f ? <Check size={18} className="ml-auto text-accent" /> : null}
-                            </button>
-                          </li>
+                          <button key={f} type="button" aria-pressed={phoneFilter === f} onClick={() => setPhoneFilter(f)} className={sheetChip(phoneFilter === f)}>
+                            {PHONE_LABEL[f]}
+                          </button>
                         ))}
-                      </ul>
+                      </div>
+                      <p className={sheetGroup}>Type</p>
+                      <div className="flex flex-wrap gap-2">
+                        {TYPES.map((t) => (
+                          <button key={t} type="button" aria-pressed={type === t} onClick={() => setType(t)} className={sheetChip(type === t)}>
+                            {t === "all" ? "All" : TYPE_LABEL[t]}
+                          </button>
+                        ))}
+                      </div>
                       {twoCompanies ? (
                         <>
                           <p className={sheetGroup}>Company</p>
-                          <ul className="divide-y divide-line">
-                            <li>
-                              <button type="button" aria-pressed={!picked} onClick={() => setCompany("")} className={sheetOption(!picked)}>
-                                All companies
-                                {!picked ? <Check size={18} className="ml-auto text-accent" /> : null}
-                              </button>
-                            </li>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" aria-pressed={!picked} onClick={() => setCompany("")} className={sheetChip(!picked)}>
+                              All
+                            </button>
                             {companies.map((c) => (
-                              <li key={c.id}>
-                                <button type="button" aria-pressed={picked?.id === c.id} onClick={() => setCompany(c.id)} className={sheetOption(picked?.id === c.id)}>
-                                  <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
-                                  <span className="truncate">{c.name}</span>
-                                  {picked?.id === c.id ? <Check size={18} className="ml-auto shrink-0 text-accent" /> : null}
-                                </button>
-                              </li>
+                              <button key={c.id} type="button" aria-pressed={picked?.id === c.id} onClick={() => setCompany(c.id)} className={sheetChip(picked?.id === c.id)}>
+                                <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
+                                {c.name}
+                              </button>
                             ))}
-                          </ul>
+                          </div>
                         </>
                       ) : null}
+                      <p className={sheetGroup}>Month</p>
+                      <select
+                        data-phone-month
+                        aria-label="Month"
+                        value={inMonth}
+                        onChange={(e) => setMonth(e.target.value)}
+                        className="h-11 w-full rounded-[10px] border border-line bg-surface px-3 text-body text-fg"
+                      >
+                        <option value="">All months</option>
+                        {months.map((m) => (
+                          <option key={m} value={m}>
+                            {monthLabel(m)}
+                          </option>
+                        ))}
+                      </select>
                       <button
                         type="button"
                         data-filter-done
@@ -489,59 +645,9 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                   document.body,
                 )
               : null}
-            <div data-filter-chips className="contents max-md:hidden">
-            {/* Month: shows that month's bills, and lets them all be downloaded at once. */}
-            <label className="relative flex items-center gap-2 text-ui text-fg-2 max-md:order-last max-md:shrink-0">
-              <span className="sr-only">Month</span>
-              <select
-                data-month-picker
-                value={month}
-                onChange={(e) => setMonth(e.target.value)}
-                className="h-11 rounded-md border border-line bg-surface px-2.5 text-body text-fg max-md:h-10 max-md:rounded-full max-md:px-3.5 md:h-9"
-              >
-                <option value="">All months</option>
-                {months.map((m) => (
-                  <option key={m} value={m}>
-                    {monthLabel(m)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div role="group" aria-label="Status" className="inline-flex rounded-md border border-line p-0.5 max-md:shrink-0 max-md:gap-2 max-md:border-0 max-md:p-0">
-              {FILTERS.map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  aria-pressed={filter === f}
-                  onClick={() => setFilter(f)}
-                  className={cx(
-                    "h-10 rounded-md px-2.5 text-ui font-medium whitespace-nowrap transition-colors duration-150 max-md:min-w-12 max-md:rounded-full max-md:border max-md:px-3.5 max-md:text-body md:h-8",
-                    filter === f ? "bg-sunken text-fg max-md:border-ink max-md:bg-ink max-md:text-on-ink" : "text-fg-3 hover:text-fg max-md:border-line max-md:bg-surface max-md:text-fg-2",
-                  )}
-                >
-                  {FILTER_LABEL[f]}
-                </button>
-              ))}
-            </div>
-            </div>
-            {downloadHref && downloadable > 0 ? (
-              <a
-                href={downloadHref}
-                download
-                data-download-month
-                className="inline-flex h-11 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-body font-medium text-fg transition-colors duration-150 hover:bg-sunken md:ml-auto md:h-9"
-              >
-                <DownloadSimple size={16} />
-                Download {downloadable} as ZIP
-              </a>
-            ) : (
-              <p className="text-ui text-fg-3 max-md:hidden md:ml-auto">
-                {month ? (filter === "draft" ? "Drafts are not downloaded: they have no number yet." : "") : "Pick a month to download all its bills as a ZIP."}
-              </p>
-            )}
           </div>
 
-          {/* A company picked: its figures, for the month and status picked (on a phone, its chips). */}
+          {/* A company picked: its figures, for the filters set (on a phone, its chips). */}
           {picked ? (
             <>
               <CompanyTotals rows={inView} className="max-md:hidden" />
@@ -549,27 +655,28 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
             </>
           ) : null}
 
-          {visible.length === 0 ? (
-            asked ? (
+          {asked ? (
+            visible.length === 0 ? (
               <EmptyState title={`Nothing found for "${query.trim()}"`}>
                 Try the bill number, the client&apos;s name or the team&apos;s name.
-                {month || filter !== "all" ? " The month and status above also narrow the search." : ""}
+                {anySet ? " The filters above also narrow the search." : ""}
               </EmptyState>
             ) : (
-              <EmptyState title={month ? `Nothing like this in ${monthLabel(month)}` : "Nothing with this status"}>
-                Pick another month or status above.
-              </EmptyState>
+              <FoundByCollege rows={visible} />
             )
-          ) : asked ? (
-            <FoundByCollege rows={visible} />
           ) : (
             <>
+              {visible.length === 0 ? (
+                <div className="max-md:hidden">
+                  <EmptyState title="Nothing matches these filters">Change or clear the filters above.</EmptyState>
+                </div>
+              ) : (
               <table className="hidden w-full border-collapse md:table">
                 <thead>
                   <tr className="border-y border-line bg-canvas text-left text-ui text-fg-3">
                     <th className="px-6 py-2 font-medium">Number</th>
                     <th className="px-3 py-2 font-medium">Client</th>
-                    <th className="px-3 py-2 font-medium">Format</th>
+                    <th className="px-3 py-2 font-medium">Type</th>
                     <th className="px-3 py-2 font-medium">Date</th>
                     <th className="px-3 py-2 font-medium">Made by</th>
                     <th className="px-3 py-2 font-medium">Status</th>
@@ -594,7 +701,7 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                           {r.client}
                           {r.team ? <span className="text-fg-3"> · {r.team}</span> : null}
                         </td>
-                        <td className="px-3 text-fg-2">{r.title}</td>
+                        <td className="px-3 text-fg-2">{TYPE_ONE[r.layout as keyof typeof TYPE_ONE] ?? r.title}</td>
                         <td className="px-3 text-fg-2 tabular-nums">{fmtDateLong(r.billDate)}</td>
                         <td className="px-3 text-fg-2">{r.madeBy}</td>
                         <td className="px-3">
@@ -611,6 +718,7 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                   })}
                 </tbody>
               </table>
+              )}
 
               {/* Phone: under date headings, each row saying what it is. */}
               <div data-phone-bills className="pb-4 md:hidden">
