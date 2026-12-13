@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { join } from "node:path";
 import pg from "pg";
 
 const [EDGE, OUT, BASE, TODAY] = process.argv.slice(2);
@@ -63,9 +64,16 @@ const ROOMS = {
   Suite: { first: day(0), last: day(10), held: 2, sell: 9000, cost: null },
 };
 const BILLS = [
-  { key: "b1", co: "A", client: "C1", date: day(-40), status: "final", sale: true, tax: 1000, lines: [{ room: "Deluxe", checkIn: day(-5), nights: 2, qty: 2, rate: 5000 }] },
+  { key: "b1", co: "A", client: "C1", date: day(-40), status: "final", sale: true, tax: 1000, lines: [
+    { room: "Deluxe", checkIn: day(-5), nights: 2, qty: 2, rate: 5000, discountedRate: 4500 },
+    { room: "Deluxe", checkIn: day(-5), nights: 2, qty: 1, rate: 6000, discountedRate: 4800 },
+    { room: "Deluxe", checkIn: day(-5), nights: 2, qty: 1, rate: 5000, discountedRate: 0 },
+  ] },
   { key: "b2", co: "A", client: "C2", date: day(-5), status: "final", sale: true, tax: 0, lines: [{ text: "Airport transfer", qty: 1, rate: 3000 }] },
-  { key: "b3", co: "B", client: "C1", date: day(-100), status: "final", sale: true, tax: 0, lines: [{ room: "Suite", checkIn: day(1), nights: 3, qty: 1, rate: 9000 }] },
+  { key: "b3", co: "B", client: "C1", date: day(-100), status: "final", sale: true, tax: 0, lines: [
+    { room: "Suite", checkIn: day(1), nights: 3, qty: 1, rate: 6200, discountedRate: null },
+    { room: "Deluxe", checkIn: day(-5), nights: 2, qty: 1, rate: 5500, discountedRate: 4200 },
+  ] },
   { key: "b4", co: "B", client: "C3", date: day(-2), status: "cancelled", sale: true, tax: 0, lines: [{ text: "Sightseeing", qty: 1, rate: 5000 }] },
   { key: "b5", co: "A", client: "C3", date: day(-1), status: "final", sale: false, tax: 0, lines: [{ room: "Deluxe", checkIn: day(2), nights: 1, qty: 1, rate: 7000 }] },
   { key: "b6", co: "A", client: "C2", date: TODAY, status: "draft", sale: true, tax: 0, lines: [{ room: "Deluxe", checkIn: day(3), nights: 1, qty: 1, rate: 4000 }] },
@@ -78,7 +86,8 @@ const PAYMENTS = [
   { bill: "b4", amount: 2000, paidOn: day(-3), mode: "Cash" },
 ];
 
-const lineAmount = (l) => (l.room ? l.nights * l.qty * l.rate : l.qty * l.rate);
+const roomRate = (l) => l.discountedRate > 0 ? l.discountedRate : l.rate;
+const lineAmount = (l) => (l.room ? l.nights * l.qty * roomRate(l) : l.qty * l.rate);
 for (const b of BILLS) {
   b.subtotal = b.lines.reduce((s, l) => s + lineAmount(l), 0);
   b.total = b.subtotal + b.tax;
@@ -154,7 +163,7 @@ function expectInventory(range, co) {
           soldAll += l.qty;
           if (!co || b.co === co) {
             sold += l.qty;
-            revenue += l.qty * l.rate;
+            revenue += l.qty * roomRate(l);
           }
         }
       }
@@ -207,8 +216,8 @@ for (const b of BILLS) {
   );
   for (const [i, l] of b.lines.entries()) {
     await db.query(
-      "insert into bill_lines (bill_id, position, kind, room_type_id, description, check_in, nights, quantity, rate, amount) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-      [ids.bill[b.key], i, l.room ? "room" : "other", l.room ? ids.room[l.room] : null, l.room ?? l.text, l.checkIn ?? null, l.nights ?? null, l.qty, l.rate, lineAmount(l)],
+      "insert into bill_lines (bill_id, position, kind, room_type_id, description, check_in, nights, quantity, rate, discounted_rate, amount) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+      [ids.bill[b.key], i, l.room ? "room" : "other", l.room ? ids.room[l.room] : null, l.room ?? l.text, l.checkIn ?? null, l.nights ?? null, l.qty, l.rate, l.discountedRate, lineAmount(l)],
     );
   }
 }
@@ -307,7 +316,7 @@ function checkGroups(name, table, expected, label, columns) {
   record(name, problems.length === 0, problems.join("; "));
 }
 
-const downloads = `${OUT}\\rp-downloads`;
+const downloads = join(OUT, "rp-downloads");
 rmSync(downloads, { recursive: true, force: true });
 mkdirSync(downloads, { recursive: true });
 
@@ -347,7 +356,7 @@ try {
   // =====================================================================
   section("Excel downloads");
   await ev(`document.querySelector('[aria-label="Download By client for Excel"]').click()`);
-  const file = `${downloads}\\sales-by-client-${FY.from}-to-${FY.to}.csv`;
+  const file = join(downloads, `sales-by-client-${FY.from}-to-${FY.to}.csv`);
   for (let i = 0; i < 40 && !existsSync(file); i++) await sleep(250);
   const csv = existsSync(file) ? readFileSync(file, "utf8") : "";
   const lines = csv.replace(/^﻿/, "").trim().split(/\r\n/);
@@ -445,6 +454,29 @@ try {
   record("last financial year shows only last year's bills", near(money(await figure("Total billed")), salesLast.total) && Number(await figure("Bills")) === salesLast.bills, `${await figure("Total billed")} vs ${salesLast.total}`);
 
   // =====================================================================
+  section("One occupied night of two-night stays");
+  const night = day(-4);
+  // Alpha sells 2 × 4500 + 4800 + 5000. Beta sells one at 4200. Cost is 4000 each.
+  for (const [co, revenue, margin] of [["A", 18800, 2800], ["B", 4200, 200], ["", 23000, 3000]]) {
+    await goto(`/reports?from=${night}&to=${night}${co ? "&company=" + ids.co[co] : ""}`);
+    await click("Inventory", "document.querySelector('[role=tablist]')");
+    await waitFor("document.querySelector('[data-report=inventory]')");
+    const table = await readTable("inventory");
+    const label = co ? COMPANIES[co].name : "both companies";
+    for (const [column, expected] of [["Room revenue", revenue], ["Margin", margin]]) {
+      const index = col(table, column);
+      const summary = await figure(co && column === "Room revenue" ? `${column}, ${label}` : column);
+      record(`${label} ${column} matches for one night in row, total and summary`,
+        [rowFor(table, "Deluxe")[index], table.foot[index], summary].every((v) => near(money(v), expected)));
+    }
+  }
+  await ev(`document.querySelector('[aria-label="Download By room for Excel"]').click()`);
+  const inventoryFile = join(downloads, `inventory-${night}-to-${night}.csv`);
+  for (let i = 0; i < 40 && !existsSync(inventoryFile); i++) await sleep(250);
+  const inventoryLines = readFileSync(inventoryFile, "utf8").trim().split(/\r?\n/);
+  record("inventory CSV exports charged revenue and margin for the room and total",
+    ["Deluxe", "Total"].every((name) => inventoryLines.some((line) => line.startsWith(name + ",") && line.endsWith(",23000,3000"))));
+
   section("Payments");
   await goto("/payments");
   await waitFor("document.querySelector('[data-total]')");

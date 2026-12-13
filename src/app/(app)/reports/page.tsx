@@ -145,7 +145,7 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
         select n.rt_id, n.night,
           sum(l.quantity) as sold_all,
           coalesce(sum(l.quantity) filter (where ${soldBySelected}), 0) as sold,
-          coalesce(sum(l.quantity * l.rate) filter (where ${soldBySelected}), 0) as revenue
+          coalesce(sum(l.quantity * case when l.discounted_rate > 0 then l.discounted_rate else l.rate end) filter (where ${soldBySelected}), 0) as revenue
         from nights n
         join bill_lines l on l.room_type_id = n.rt_id and l.kind = 'room'
           and n.night >= l.check_in and n.night < l.check_in + l.nights

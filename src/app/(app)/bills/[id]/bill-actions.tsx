@@ -1,5 +1,6 @@
 "use client";
 
+import { billFileName, type BillFileInfo } from "@/lib/bill-filename";
 import { DateInput } from "@/components/date-input";
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -58,7 +59,7 @@ export function BillActions({
   client: string;
   company: string;
   /** A quotation: for sending the confirmation a payment makes. */
-  booking?: { fileBase: string; greeting: string; number: string; total: number };
+  booking?: { file: BillFileInfo; greeting: string; number: string; total: number };
   /** A quotation with no payment plan yet: Record payment offers to add one with the payment. */
   canAddPlan?: boolean;
   /** Quotation: instalments still to be paid, to pick from; picking one fills in its amount. */
@@ -236,7 +237,7 @@ paying && saved ? (
           <>
             <ShareFile
               url={`/api/bills/${billId}?as=pdf&payment=${saved.id}`}
-              filename={`${booking.fileBase} (${saved.confirmation.no}).pdf`}
+              filename={billFileName({ ...booking.file, confirmationNo: saved.confirmation.no }, "pdf")}
               phone={phone}
               text={confirmationMessage({
                 greeting: booking.greeting,

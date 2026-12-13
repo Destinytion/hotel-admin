@@ -1,3 +1,4 @@
+import { billFileName } from "@/lib/bill-filename";
 import Link from "@/components/link";
 import { notFound, redirect } from "next/navigation";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
@@ -226,8 +227,7 @@ async function BillContent({ params }: { params: Params }) {
       };
   }
   // A quotation paid on: a booking confirmation for each payment, oldest first, with what was in by then.
-  const safeNumber = (bill.number ?? "").replace(/[\\/:*?"<>|]+/g, "-");
-  const bookingFiles = `Booking Confirmation ${safeNumber}`;
+  const bookingFile = { layout: paper.layout, number: paper.number, details: { bookingRef: details.bookingRef } };
   let runningTotal = 0;
   const confirmations: Confirmation[] =
     formatLayout === "quotation" && !bill.isSale && bill.status === "final"
@@ -266,13 +266,11 @@ async function BillContent({ params }: { params: Params }) {
     today,
     phone,
     message: billMessage,
-    pdfName: confirmedBooking && loaded!.doc.confirmationNo
-      ? `${bookingFiles} (${loaded!.doc.confirmationNo}).pdf`
-      : `${docTitle} ${(bill.number ?? "").replace(/\//g, "-")}.pdf`,
+    pdfName: billFileName(paper, "pdf"),
     confirmation: formatLayout === "quotation",
     client: snapshot.client.name,
     company: snapshot.company.name,
-    booking: formatLayout === "quotation" ? { fileBase: bookingFiles, greeting, number: bill.number ?? "", total } : undefined,
+    booking: formatLayout === "quotation" ? { file: bookingFile, greeting, number: bill.number ?? "", total } : undefined,
     // A quotation with no plan yet: the plan can be agreed and saved with the payment.
     canAddPlan: formatLayout === "quotation" && bill.status === "final" && !convertedTo && planSummary(loaded!.doc).rows.length === 0,
   };
@@ -431,7 +429,7 @@ async function BillContent({ params }: { params: Params }) {
           <BookingConfirmations
             billId={bill.id}
             items={confirmations}
-            fileBase={bookingFiles}
+            file={bookingFile}
             total={total}
             share={{ phone, greeting, company: snapshot.company.name, number: bill.number ?? "" }}
           />

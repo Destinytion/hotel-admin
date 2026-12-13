@@ -1,10 +1,11 @@
+import { billFileName } from "@/lib/bill-filename";
 import { Zip, ZipPassThrough } from "fflate";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auth } from "@/lib/auth";
 import { loadBillDoc } from "@/server/bill-doc";
 import { renderBillPdf } from "@/server/bill-pdf";
-import { companyPictures, fileName, type CompanyPictures } from "@/server/doc-assets";
+import { companyPictures, type CompanyPictures } from "@/server/doc-assets";
 
 /*
   Every bill of one month as PDFs in one ZIP, for the accountant:
@@ -60,9 +61,10 @@ export async function GET(request: Request) {
           if (!pictures.has(loaded.companyId)) pictures.set(loaded.companyId, await companyPictures(db, loaded.companyId));
           const pdf = await renderBillPdf(loaded.doc, pictures.get(loaded.companyId)!);
           const folder = row.format.replace(/[\\/:*?"<>|]+/g, "-");
-          let name = `${folder}/${fileName(loaded.doc.title, loaded.doc.number, "pdf")}`;
+          const original = `${folder}/${billFileName(loaded.doc, "pdf")}`;
+          let name = original;
           // Two companies can issue the same number; keep both files.
-          for (let n = 2; used.has(name); n++) name = name.replace(/( \(\d+\))?\.pdf$/, ` (${n}).pdf`);
+          for (let n = 2; used.has(name); n++) name = original.replace(/\.pdf$/, ` (${n}).pdf`);
           used.add(name);
           // PDFs are already compressed, so they are stored as they are.
           const file = new ZipPassThrough(name);

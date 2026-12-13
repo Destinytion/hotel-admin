@@ -1,10 +1,11 @@
+import { billDisposition, billFileName } from "@/lib/bill-filename";
 import { db } from "@/db";
 import { auth } from "@/lib/auth";
 import { isUuid } from "@/lib/result";
 import { renderBillDocx } from "@/server/bill-docx";
 import { loadBillDoc } from "@/server/bill-doc";
 import { renderBillPdf } from "@/server/bill-pdf";
-import { companyPictures, fileName } from "@/server/doc-assets";
+import { companyPictures } from "@/server/doc-assets";
 
 /*
   A bill as a file, made fresh from the database each time: ?as=pdf (the
@@ -29,11 +30,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const inline = !word && url.searchParams.get("inline") === "1";
 
   const body = word ? await renderBillDocx(loaded.doc, pictures) : await renderBillPdf(loaded.doc, pictures);
-  const name = fileName(loaded.doc.title, loaded.doc.number, word ? "docx" : "pdf", loaded.doc.confirmationNo);
+  const name = billFileName(loaded.doc, word ? "docx" : "pdf");
   return new Response(new Uint8Array(body), {
     headers: {
       "Content-Type": word ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf",
-      "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${name}"`,
+      "Content-Disposition": billDisposition(name, inline),
       "Cache-Control": "private, no-store",
     },
   });

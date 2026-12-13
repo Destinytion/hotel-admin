@@ -1,5 +1,6 @@
 "use client";
 
+import { billFileName, type BillFileInfo } from "@/lib/bill-filename";
 import { useState } from "react";
 import { DownloadSimple, FileDoc, Plus, Trash } from "@phosphor-icons/react";
 import { DateInput } from "@/components/date-input";
@@ -35,14 +36,13 @@ export type Confirmation = {
 export function BookingConfirmations({
   billId,
   items,
-  fileBase,
+  file,
   total,
   share,
 }: {
   billId: string;
   items: Confirmation[];
-  /** "Booking Confirmation DHE-Q-26-27-0019": the file is this plus " (2).pdf". */
-  fileBase: string;
+  file: BillFileInfo;
   total: number;
   share: { phone: string; greeting: string; company: string; number: string };
 }) {
@@ -83,7 +83,7 @@ export function BookingConfirmations({
                 </a>
                 <ShareFile
                   url={pdf}
-                  filename={`${fileBase} (${c.no}).pdf`}
+                  filename={billFileName({ ...file, confirmationNo: c.no }, "pdf")}
                   phone={share.phone}
                   text={confirmationMessage({ ...share, no: c.no, amount: c.amount, received: c.received, total })}
                   label="Send"
