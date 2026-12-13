@@ -144,7 +144,7 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   widths[widths.length - 1] = CONTENT - widths.slice(0, -1).reduce((a, b) => a + b, 0);
   const head = cols.map((c, i) => cell([para(c.label, { bold: true, size: 8, color: white, align: c.right ? "right" : "left" })], widths[i], { shade: char, padding: 90 }));
   const itemRows = doc.lines.map((l, n) => {
-    const d = splitDescription(l, details);
+    const d = splitDescription(l);
     const value = { sno: String(n + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
     return cols.map((c, j) =>
       cell(

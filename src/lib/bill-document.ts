@@ -1,4 +1,4 @@
-import { addDays, fmtDateLong, inr, round2 } from "./format";
+import { addDays, fmtDateLong, inr, isISODate, round2 } from "./format";
 
 /*
   One description of a bill, made the same way for the screen, the PDF and the
@@ -401,18 +401,17 @@ export function gstTable(doc: BillDoc) {
   ];
 }
 
-/**
- * Item name and details: the first line of a description names it, the rest
- * describe it. A room's dates are shown under it only when they differ from
- * the stay in the booking details, so the same dates are not printed twice.
- */
-export function splitDescription(line: DocLine, booking?: Pick<BookingDetails, "checkIn" | "checkOut">) {
+/** Each room prints its own stay below its name and description. */
+export function splitDescription(line: DocLine) {
   const [first, ...rest] = line.description.split("\n");
   const details = rest.join("\n").trim();
-  const out = line.checkIn && line.nights > 0 ? addDays(line.checkIn, line.nights) : "";
-  const sameAsBooking = booking && booking.checkIn === line.checkIn && booking.checkOut === out;
-  const stay =
-    line.kind === "room" && out && !sameAsBooking ? `${fmtDateLong(line.checkIn)} to ${fmtDateLong(out)}` : "";
+  const { checkIn, nights } = line;
+  let stay = "";
+  if (line.kind === "room" && isISODate(checkIn) && Number.isInteger(nights) && nights > 0 && nights <= stayDays(checkIn, "9999-12-31")) {
+    // Reject impossible calendar dates that JavaScript rolls into the following month.
+    const out = addDays(checkIn, nights);
+    if (addDays(checkIn, 0) === checkIn) stay = `${fmtDateLong(checkIn)} to ${fmtDateLong(out)}`;
+  }
   return { name: first || "New item", details, stay };
 }
 
@@ -426,24 +425,15 @@ export function gstinLine(value: string) {
   return /^(gst|gstin|pan|reg)/i.test(v) ? v : `GSTIN: ${v}`;
 }
 
-/**
- * What the charges say about the stay, for the printed Booking Details box:
- * each room with how many and its sharing ("12 × Deluxe Room (triple
- * sharing)"), and everything else included ("Breakfast and dinner, Airport
- * transfer"). Typed once as charges, never again as booking details.
- */
+/** Booking Details shows the room count and the names of other charges. */
 export function stayFromLines(lines: DocLine[]) {
   // A line with nothing typed or picked yet says nothing about the stay.
   const named = lines.filter((l) => l.description.split("\n")[0].trim());
   const rooms = named
-    .filter((l) => l.kind === "room")
-    .map((l) => {
-      const { name, details } = splitDescription(l);
-      const extra = details.split("\n")[0].trim();
-      return `${l.quantity} × ${name}${extra ? ` (${extra})` : ""}`;
-    });
+    .filter((l) => l.kind === "room" && Number.isInteger(l.quantity) && l.quantity > 0)
+    .reduce((sum, l) => sum + l.quantity, 0);
   const extras = named.filter((l) => l.kind === "other").map((l) => splitDescription(l).name);
-  return { rooms: rooms.join("; "), extras: extras.join(", ") };
+  return { rooms: rooms ? String(rooms) : "", extras: extras.join(", ") };
 }
 
 /** The booking details worth printing, in the order the formats list them. */
@@ -462,13 +452,11 @@ export function detailRows(doc: BillDoc): [string, string][] {
     [quote ? "Check-out" : "Check-out date", d.checkOut ? fmtDateLong(d.checkOut) : "", has("checkOut")],
     [quote ? "Total nights" : "No. of days", days ? String(days) : "", has("checkIn")],
     ["Members", d.members, has("members")],
-    // As typed on older bills.
-    [quote ? "Rooms" : "No. of rooms", d.rooms, typed],
+    // Prefer the structured count, falling back to the original text on older bills.
+    [fromLines.rooms || quote ? "Rooms" : "No. of rooms", fromLines.rooms || d.rooms, true],
     [quote ? "Occupancy type" : doc.layout === "proforma" ? "Occupancy" : "Room & occupancy", d.occupancy, typed],
     [doc.layout === "proforma" ? "Meal plan" : "Food facility", d.mealPlan, typed],
     ["Transport facility", d.transport, typed],
-    // Filled in from the charges.
-    ["Rooms", fromLines.rooms, !typed],
     ["Includes", fromLines.extras, !typed],
   ];
   return rows.filter(([, v, shown]) => shown && v.trim() !== "").map(([label, v]) => [label, v]);

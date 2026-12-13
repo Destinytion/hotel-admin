@@ -200,7 +200,7 @@ try {
     "Billed By", "GSTIN: 23AERPU4151P1ZR", "Billed To", "Sage University", "GSTIN: 23ABCDE1234F1Z8",
     "Booking Details", "Radisson Blu", longDate(CHECK_IN), longDate(addDays(CHECK_IN, 2)), "Triple sharing",
     // Filled from the charges, not typed again.
-    "Breakfast and dinner)", "Includes", "Food Expense, Transport",
+    "Rooms", "Breakfast and dinner", `${longDate(CHECK_IN)} to ${longDate(addDays(CHECK_IN, 2))}`, "Includes", "Food Expense, Transport",
     "Accommodation & Charges", "Deluxe Room, Radisson Blu, Indore", "Food Expense", "₹24,000", "₹20,000", "₹8,000",
     "GST Calculation", "CGST", "SGST", "9%", "₹4,680", "Total GST", "₹9,360", "Grand Total (incl. GST)", "₹61,360",
     "Rupees Sixty One Thousand Three Hundred Sixty Only", "This is an electronically generated document; no signature is required.",

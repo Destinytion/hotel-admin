@@ -134,7 +134,7 @@ try {
   let text = await docText(qId);
   record("its PDF says QUOTATION and the event", text.includes("QUOTATION") && text.includes("Baja 2027"));
   record("no GSTIN on the quotation", !text.includes("GSTIN"));
-  record("Booking Details filled from the charges", text.includes("10 × Deluxe Room (triple sharing") && text.includes("Includes Airport transfer"));
+  record("Booking Details filled from the charges", /Rooms\s+10\b/.test(text) && !text.includes("10 × Deluxe Room") && text.includes("Includes Airport transfer"));
   record("a quotation has no payment plan", !/Payment Schedule|Advance needed|Installment/i.test(text));
   await me.goto("/bill-generator?format=quotation");
   await me.ready("#client");

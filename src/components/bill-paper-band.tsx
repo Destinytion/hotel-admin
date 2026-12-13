@@ -202,7 +202,7 @@ export function BandPaper({ data }: { data: PaperData }) {
             <tbody>
               {data.lines.length ? (
                 data.lines.map((l, i) => {
-                  const d = splitDescription(l, details);
+                  const d = splitDescription(l);
                   const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
                   return (
                     <tr key={l.key} className="border-b align-top" style={{ borderColor: P.line }}>

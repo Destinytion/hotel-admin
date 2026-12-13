@@ -232,7 +232,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
             <Text style={[cell, s.right, { width: `${widths.amount}%` }]}>{cols.amount}</Text>
           </View>
           {doc.lines.map((l, i) => {
-            const d = splitDescription(l, details);
+            const d = splitDescription(l);
             return (
               <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE, backgroundColor: i % 2 ? stripe : white }]} wrap={false}>
                 {rateCol ? null : <Text style={[cell, s.muted, { width: `${widths.sno}%` }]}>{i + 1}</Text>}

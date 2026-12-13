@@ -174,7 +174,7 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
           ))}
         </View>
         {doc.lines.map((l, i) => {
-          const d = splitDescription(l, details);
+          const d = splitDescription(l);
           const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
           return (
             <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]} wrap={false}>

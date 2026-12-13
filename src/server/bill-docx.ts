@@ -184,7 +184,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     cell([para(h, { bold: true, size: 8, color: white, align: i >= (rateCol ? 1 : 2) ? "right" : "left" })], widths[i], { shade: ink, padding: 100 }),
   );
   const itemRows = doc.lines.map((l, i) => {
-    const d = splitDescription(l, details);
+    const d = splitDescription(l);
     const item = [para(d.name, { bold: true }), ...(d.details ? [para(d.details, { color: muted })] : []), ...(d.stay ? [para(d.stay, { color: muted })] : [])];
     const num = (v: string, bold = false) => [para(v, { align: "right", bold })];
     const disc = discCol ? [num(discountedRateOf(l) === null ? "–" : inr(discountedRateOf(l)!), true)] : [];

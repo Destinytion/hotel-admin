@@ -242,7 +242,7 @@ export function BillPaper({ data }: { data: PaperData }) {
               </tr>
             ) : (
               data.lines.map((l, i) => {
-                const d = splitDescription(l, details);
+                const d = splitDescription(l);
                 return (
                   <tr key={l.key} className="break-inside-avoid border-b border-paper-line align-top even:bg-(--bill-stripe)">
                     {rateCol ? null : <td className="px-1.5 py-2 text-paper-muted">{i + 1}</td>}
