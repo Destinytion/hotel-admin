@@ -8,6 +8,7 @@ import { inr, isISODate, toISODate } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { GSTIN_HELP, cleanRegistration, validPhone } from "@/lib/bill-document";
 import { conflict, logActivity, userName } from "@/server/activity";
+import { invoicedFrom } from "@/server/availability";
 
 const TYPES = ["company", "agent", "individual"] as const;
 export type ClientType = (typeof TYPES)[number];
@@ -49,8 +50,30 @@ export type TimelineItem = {
   done: boolean;
 };
 
+/** One of the client's issued documents, with what the Teams list needs to group and total it. */
+export type TeamBill = {
+  id: string;
+  number: string | null;
+  status: "final" | "cancelled";
+  isSale: boolean;
+  layout: string;
+  revised: boolean;
+  converted: boolean;
+  confirmed: boolean;
+  billDate: string;
+  total: number;
+  paid: number;
+  received: number;
+  /** The Team typed on the bill; one client, say a college, can send several. */
+  team: string;
+  /** A quotation's event name. */
+  event: string;
+};
+
 export type ClientDetail = {
   timeline: TimelineItem[];
+  /** Newest first. */
+  bills: TeamBill[];
   addedBy: string;
   addedOn: string;
   changedBy: string;
@@ -242,7 +265,7 @@ export async function getClientDetail(id: string) {
       .where(eq(schema.clients.id, id));
     if (!client) throw new UserError("This client no longer exists.");
 
-    const [bills, payments, notes, uses] = await Promise.all([
+    const [bills, payments, notes, uses, teamBills] = await Promise.all([
       db
         .select({
           id: schema.bills.id,
@@ -263,6 +286,38 @@ export async function getClientDetail(id: string) {
         .from(schema.advanceUses)
         .innerJoin(schema.payments, eq(schema.payments.id, schema.advanceUses.advanceId))
         .where(eq(schema.payments.clientId, id)),
+      // The same figures the Bills list shows: paid on an invoice, money taken on a quotation, its state.
+      db.execute<{
+        id: string;
+        number: string | null;
+        status: "final" | "cancelled";
+        is_sale: boolean;
+        layout: string;
+        revised: boolean;
+        converted: boolean;
+        confirmed: boolean;
+        bill_date: string;
+        total: number;
+        paid: number;
+        received: number;
+        team: string;
+        event: string;
+      }>(sql`
+        select
+          b.id, b.number, b.status, b.is_sale, f.layout, (b.data ? 'revisedBy') as revised,
+          ${invoicedFrom(sql.raw("b"))} as converted,
+          exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active') as confirmed,
+          b.bill_date::text as bill_date,
+          b.total::float8 as total,
+          coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid,
+          coalesce((select sum(q.amount) from payments q where q.for_bill_id = b.id and q.status = 'active'), 0)::float8 as received,
+          btrim(coalesce(b.data->'details'->>'bookingRef', '')) as team,
+          btrim(coalesce(b.data->'details'->>'eventName', '')) as event
+        from bills b
+        join formats f on f.id = b.format_id
+        where b.client_id = ${id} and b.status <> 'draft'
+        order by b.bill_date desc, b.created_at desc
+      `),
     ]);
     const usedOf = (advanceId: string) =>
       uses.filter((u) => u.advanceId === advanceId).reduce((sum, u) => sum + Number(u.amount), 0);
@@ -318,6 +373,22 @@ export async function getClientDetail(id: string) {
 
     return {
       timeline,
+      bills: teamBills.rows.map((b) => ({
+        id: b.id,
+        number: b.number,
+        status: b.status,
+        isSale: b.is_sale,
+        layout: b.layout,
+        revised: b.revised,
+        converted: b.converted,
+        confirmed: b.confirmed,
+        billDate: b.bill_date,
+        total: b.total,
+        paid: b.paid,
+        received: b.received,
+        team: b.team,
+        event: b.event,
+      })),
       addedBy: await userName(db, client.createdBy),
       addedOn: toISODate(client.createdAt),
       changedBy: await userName(db, client.updatedBy),

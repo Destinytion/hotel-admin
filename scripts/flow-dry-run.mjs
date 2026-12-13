@@ -474,6 +474,42 @@ try {
   record("clearing the search brings the full list back", await me.waitFor("!document.querySelector('[data-found]') && document.querySelectorAll('a[title=\"Download PDF\"]').length >= 5"));
   void alphaId;
 
+  // The same college in Clients: its teams inside it, each with its bills.
+  const collegeId = (await one("select id from clients where name = $1", [COLLEGE])).id;
+  await me.goto(`/clients?open=${collegeId}`);
+  await me.waitFor("document.querySelector('[data-client-teams]')");
+  const teamsShown = async () =>
+    me.eval("[...document.querySelectorAll('[data-client-teams] [data-team]')].map((t) => ({ name: t.dataset.team, counts: t.querySelector('button span span:nth-child(2)')?.innerText ?? '', due: t.querySelector('[data-team-due]')?.innerText ?? '', bills: t.querySelectorAll('a[href^=\"/bills/\"]').length, open: t.querySelector('button').getAttribute('aria-expanded') === 'true' }))");
+  let teams = await teamsShown();
+  record("the client shows its 3 teams", teams.length === 3 && ["Team Alpha", "Team Meckartans", "Team Pegasus"].every((n) => teams.some((t) => t.name === n)), JSON.stringify(teams));
+  const dueOf = { "Team Meckartans": meck.total, "Team Pegasus": peg.total - 5000 };
+  const mostDue = Object.entries(dueOf).sort((a, b) => b[1] - a[1])[0][0];
+  record("the team owing most comes first, open", teams[0]?.name === mostDue && teams[0]?.open && teams[0]?.bills === 1, JSON.stringify(teams[0]));
+  record(
+    "each team says what it still owes; the proforma owes nothing yet",
+    teams.find((t) => t.name === "Team Meckartans")?.due === `${inr(meck.total)} due` &&
+      teams.find((t) => t.name === "Team Pegasus")?.due === `${inr(peg.total - 5000)} due` &&
+      teams.find((t) => t.name === "Team Alpha")?.due === "",
+    JSON.stringify(teams),
+  );
+  record("each team says what it has: a bill, a quotation, a proforma", teams.find((t) => t.name === "Team Meckartans")?.counts === "1 bill" && teams.find((t) => t.name === "Team Pegasus")?.counts === "1 quotation" && teams.find((t) => t.name === "Team Alpha")?.counts === "1 proforma", JSON.stringify(teams.map((t) => t.counts)));
+  await me.eval("[...document.querySelectorAll('[data-client-teams] [data-team]')].find((t) => t.dataset.team === 'Team Pegasus').querySelector('button').click()");
+  record(
+    "tapping a team opens its bills, with a link to each",
+    await me.waitFor(`(() => { const t = [...document.querySelectorAll('[data-client-teams] [data-team]')].find((t) => t.dataset.team === 'Team Pegasus'); return t && t.querySelector('a[href="/bills/${pegId}"]'); })()`),
+  );
+  await me.shot("client-teams-desktop", true);
+  const newForTeam = await me.eval("[...document.querySelectorAll('[data-client-teams] a')].find((a) => a.innerText.includes('New bill for this team'))?.getAttribute('href') ?? ''");
+  record("New bill for this team carries the client and the team", newForTeam === `/bill-generator?client=${collegeId}&team=${encodeURIComponent("Team Pegasus")}`, newForTeam);
+  await me.goto(newForTeam);
+  record("and the new bill starts with that team filled in", await me.waitFor("document.querySelector('#d-ref')?.value === 'Team Pegasus' && document.querySelector('#client')?.value.length > 0"));
+  // On a phone (390 × 844).
+  await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await me.goto(`/clients?open=${collegeId}`);
+  record("on a phone, the client's teams show too", await me.waitFor("document.querySelector('[data-client-teams]')?.offsetParent"));
+  await me.shot("client-teams-phone", true);
+  await me.send("Emulation.clearDeviceMetricsOverride");
+
   // ======================================================================
   section("15. Rooms from inventory: held from the first payment; a replacement bill cancels the old one");
   const STAY_IN = addDays(today, 40);

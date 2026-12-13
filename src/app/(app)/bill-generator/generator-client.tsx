@@ -198,6 +198,8 @@ type Props = {
   initialLayout?: Layout | null;
   /** The company a new bill starts for, when one was picked before coming here. */
   initialCompanyId?: string;
+  /** The team a new bill starts for, from a client's Teams list. */
+  initialTeam?: string;
   description: string;
 };
 
@@ -214,7 +216,7 @@ export function GeneratorClient(props: Props) {
     bill: a new form that saved itself as a draft is still the same form, with
     what is being typed in it, so it carries on (it "adopted" that draft).
   */
-  const identity = props.draft?.id ?? `new-${props.initialClientId}-${props.initialLayout ?? ""}-${props.initialCompanyId ?? ""}`;
+  const identity = props.draft?.id ?? `new-${props.initialClientId}-${props.initialLayout ?? ""}-${props.initialCompanyId ?? ""}-${props.initialTeam ?? ""}`;
   const [shown, setShown] = useState(identity);
   const [adopted, setAdopted] = useState("");
   if (identity !== shown) {
@@ -234,6 +236,7 @@ function GeneratorForm({
   initialClientId,
   initialLayout,
   initialCompanyId,
+  initialTeam,
   description,
   onLoadLatest,
   onAdopt,
@@ -285,7 +288,11 @@ function GeneratorForm({
   const [showGstin, setShowGstin] = useState(draft?.showGstin ?? false);
   const [details, setDetails] = useState<BookingDetails>(
     draft?.details ??
-      (startsAsQuote ? { ...emptyDetails(), signName: options.myName, signPhone: firstCompany.phone } : emptyDetails()),
+      ({
+        ...emptyDetails(),
+        ...(startsAsQuote ? { signName: options.myName, signPhone: firstCompany.phone } : {}),
+        ...(initialTeam ? { bookingRef: initialTeam } : {}),
+      }),
   );
   const [notes, setNotes] = useState(draft?.notes ?? (startsAsQuote ? quotationNote(firstCompany.docStyle) : ""));
   const [schedule, setSchedule] = useState<ScheduleRow[]>(draft?.schedule ?? []);

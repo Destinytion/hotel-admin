@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "@/components/link";
 import { CompanyChip, EmptyState, Input, PageHeader, StatusBadge, cx } from "@/components/ui";
-import { billState, docName } from "@/lib/bill-state";
+import { billState, docName, stillDue } from "@/lib/bill-state";
 import { byDateHeading, fmtDate, fmtDateLong, inr } from "@/lib/format";
 import { Check, DownloadSimple, FunnelSimple, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { createPortal } from "react-dom";
@@ -58,12 +58,6 @@ const monthLabel = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} $
 /** Lower case, with anything that is not a letter or digit as a space: "DHE/N/26-27/0042" becomes "dhe n 26 27 0042". */
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
-/** What a bill is still owed, counting a confirmed booking (money taken on its quotation) too. */
-const stillDue = (r: BillRow) => {
-  if (r.status !== "final") return 0;
-  if (r.isSale) return Math.max(r.total - r.paid, 0);
-  return r.confirmed && !r.converted ? Math.max(r.total - r.received, 0) : 0;
-};
 
 type TeamGroup = { name: string; rows: BillRow[] };
 type CollegeGroup = { id: string; name: string; teams: TeamGroup[]; named: number; count: number; billed: number; due: number };

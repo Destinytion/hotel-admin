@@ -4,7 +4,7 @@ import { DateInput } from "@/components/date-input";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "@/components/link";
 import { useRouter } from "next/navigation";
-import { MagnifyingGlass, Phone, WhatsappLogo } from "@phosphor-icons/react";
+import { CaretDown, MagnifyingGlass, Phone, Plus, WhatsappLogo } from "@phosphor-icons/react";
 import {
   Button,
   EmptyState,
@@ -23,6 +23,7 @@ import { waNumber } from "@/components/share";
 import { SidePanel } from "@/components/side-panel";
 import { Menu, menuItem } from "@/components/menu";
 import { fmtDate, inr } from "@/lib/format";
+import { billState, docName, stillDue } from "@/lib/bill-state";
 import {
   addClientNote,
   deleteClient,
@@ -30,6 +31,7 @@ import {
   saveClient,
   setNoteDone,
   type ClientDetail,
+  type TeamBill,
   type ClientInput,
   type ClientType,
   type ContactInput,
@@ -526,6 +528,137 @@ export function ClientsClient({
   );
 }
 
+/** Lower case, letters and digits only: "Team Savitar Racing" and "team savitar racing" are one team. */
+const teamKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+type Team = {
+  key: string;
+  name: string;
+  /** Named from the Team on a bill (not only a quotation's event), so a new bill can start for it. */
+  typed: boolean;
+  bills: TeamBill[];
+  sales: number;
+  quotes: number;
+  proformas: number;
+  billed: number;
+  quoted: number;
+  due: number;
+  latest: string;
+};
+
+/** The client's bills, team by team: biggest amount due first, then the newest. */
+function byTeam(bills: TeamBill[]): Team[] {
+  const teams = new Map<string, Team>();
+  for (const b of bills) {
+    // A quotation made before teams were typed is filed under its event, as on the Bills list.
+    const name = b.team || b.event;
+    const key = teamKey(name);
+    let team = teams.get(key);
+    if (!team) {
+      teams.set(key, (team = { key, name: name || "No team", typed: Boolean(b.team), bills: [], sales: 0, quotes: 0, proformas: 0, billed: 0, quoted: 0, due: 0, latest: b.billDate }));
+    }
+    team.typed ||= Boolean(b.team);
+    team.bills.push(b);
+    if (b.isSale) team.sales++;
+    else if (b.layout === "proforma") team.proformas++;
+    else team.quotes++;
+    if (b.status === "final" && b.isSale) team.billed += b.total;
+    // A quotation still standing: not declined, revised or turned into an invoice.
+    if (b.status === "final" && !b.isSale && !b.converted) team.quoted += b.total;
+    team.due += stillDue(b);
+    if (b.billDate > team.latest) team.latest = b.billDate;
+  }
+  return [...teams.values()].sort((a, b) => b.due - a.due || b.latest.localeCompare(a.latest));
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function ClientTeams({ clientId, bills }: { clientId: string; bills: TeamBill[] }) {
+  const teams = byTeam(bills);
+  // The team opened; the first one (most due) starts open.
+  const [open, setOpen] = useState<string | null>(teams[0]?.key ?? null);
+  // Only once at least one bill names a team or an event.
+  if (!teams.some((t) => t.key)) return null;
+  return (
+    <section data-client-teams className="border-b border-line px-4 py-4 md:px-5">
+      <h3 className="flex justify-between text-ui font-medium text-fg-3">
+        <span>Teams</span>
+        <span className="tabular-nums">{teams.length}</span>
+      </h3>
+      <ul className="mt-2 space-y-2">
+        {teams.map((t) => {
+          const isOpen = open === t.key;
+          const counts = [t.sales ? plural(t.sales, "bill", "bills") : "", t.quotes ? plural(t.quotes, "quotation", "quotations") : "", t.proformas ? plural(t.proformas, "proforma", "proformas") : ""].filter(Boolean).join(" · ");
+          return (
+            <li key={t.key} data-team={t.name} className="overflow-hidden rounded-[12px] border border-line bg-surface">
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => setOpen(isOpen ? null : t.key)}
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-left"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className={cx("block truncate text-[15px] font-semibold", t.key ? "text-fg" : "text-fg-2")}>{t.name}</span>
+                  <span className="block text-ui text-fg-3">{counts}</span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-body font-semibold tabular-nums text-fg">{inr(t.billed || t.quoted)}</span>
+                  {t.due > 0.004 ? (
+                    <span data-team-due className="block text-ui font-medium tabular-nums text-warn">{inr(t.due)} due</span>
+                  ) : !t.billed && t.quoted ? (
+                    <span className="block text-ui text-fg-3">quoted</span>
+                  ) : null}
+                </span>
+                <CaretDown size={16} className={cx("shrink-0 text-fg-3 transition-transform duration-150", isOpen && "rotate-180")} />
+              </button>
+              {isOpen ? (
+                <>
+                  <ul className="divide-y divide-line border-t border-line bg-canvas">
+                    {t.bills.map((b) => {
+                      const state = billState(b);
+                      const due = stillDue(b);
+                      const event = b.event && teamKey(b.event) !== t.key ? b.event : "";
+                      return (
+                        <li key={b.id}>
+                          <Link href={`/bills/${b.id}`} className="flex items-center gap-3 py-2.5 pr-3 pl-3.5 active:bg-sunken">
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-body font-medium text-accent">
+                                <span className="md:hidden">{docName(b.layout, b.number, b.confirmed && b.status === "final")}</span>
+                                <span className="tabular-nums max-md:hidden">{b.number}</span>
+                              </span>
+                              <span className="block truncate text-ui text-fg-3">
+                                {fmtDate(b.billDate)}
+                                {event ? ` · ${event}` : ""}
+                              </span>
+                            </span>
+                            <span className="flex shrink-0 flex-col items-end gap-0.5">
+                              <span className={cx("text-body font-semibold tabular-nums", b.status === "cancelled" ? "text-fg-3 line-through" : "text-fg")}>{inr(b.total)}</span>
+                              {due > 0.004 ? <StatusBadge tone="warn">{inr(due)} due</StatusBadge> : <StatusBadge tone={state.tone}>{state.label}</StatusBadge>}
+                            </span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {t.typed ? (
+                    <Link
+                      href={`/bill-generator?client=${clientId}&team=${encodeURIComponent(t.name)}`}
+                      className="flex h-11 items-center justify-center gap-1.5 border-t border-line text-body font-semibold text-fg active:bg-sunken"
+                    >
+                      <Plus size={15} />
+                      New bill for this team
+                    </Link>
+                  ) : null}
+                </>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function ClientPanel({
   client,
   detail,
@@ -632,6 +765,8 @@ function ClientPanel({
           </p>
         </div>
       </div>
+
+      {detail ? <ClientTeams clientId={client.id} bills={detail.bills} /> : null}
 
       <section className="border-b border-line px-4 py-4 md:px-5">
         <h3 className="text-ui font-medium text-fg-3">

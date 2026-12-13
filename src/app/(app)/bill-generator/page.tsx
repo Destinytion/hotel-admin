@@ -265,6 +265,9 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
   const initialCompanyId =
     !draft && typeof params.company === "string" && options.companies.some((c) => c.id === params.company) ? params.company : "";
 
+  // ?team= (a client's Teams list) starts it for that team.
+  const initialTeam = !draft && typeof params.team === "string" ? params.team.trim().slice(0, 200) : "";
+
   return (
     <GeneratorClient
       options={options}
@@ -273,6 +276,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
       initialLayout={initialLayout}
       initialCompanyId={initialCompanyId}
       initialClientId={clientId}
+      initialTeam={initialTeam}
       description={DESCRIPTION}
     />
   );

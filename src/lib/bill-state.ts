@@ -47,3 +47,19 @@ export function docName(layout: string, number: string | null, booking = false) 
   const tail = number?.split("/").pop();
   return tail ? `${kind} ${tail}` : `${kind} draft`;
 }
+
+/** What a bill is still owed, counting a confirmed booking (money taken on its quotation) too. */
+export function stillDue(row: {
+  status: "draft" | "final" | "cancelled";
+  isSale: boolean;
+  total: number;
+  paid: number;
+  /** Money taken on a quotation or proforma itself. */
+  received: number;
+  converted?: boolean;
+  confirmed?: boolean;
+}) {
+  if (row.status !== "final") return 0;
+  if (row.isSale) return Math.max(row.total - row.paid, 0);
+  return row.confirmed && !row.converted ? Math.max(row.total - row.received, 0) : 0;
+}

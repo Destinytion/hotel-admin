@@ -1,12 +1,14 @@
 /*
   On a phone, Back closes what is open over the page (a form sheet, the New
   and More lists, a full-screen panel) and does not leave the page. Closing by
-  hand leaves no spare Back press behind. Creates nothing.
+  hand leaves no spare Back press behind. Creates nothing, except one client
+  when the database has none (the Record advance form needs a client).
 
     node scripts/phone-back-test.mjs <edge.exe> <out folder> <base url> <email> <password>
     powershell -File scripts/run-tests.ps1 back
 */
 import { mkdirSync } from "node:fs";
+import pg from "pg";
 import { Browser } from "./lib/browser.mjs";
 
 const [EDGE, OUT, BASE, EMAIL, PASSWORD] = process.argv.slice(2);
@@ -155,6 +157,15 @@ try {
   await me.shot("back-panel", false);
 
   // ---- a mistake below the part on screen is also shown above the buttons ----
+  // Record advance shows its form only once there is a client; a fresh test database has none.
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    const { rows } = await db.query("select count(*)::int as n from clients");
+    if (rows[0].n === 0) await db.query("insert into clients (name) values ('Back Test Client')");
+  } finally {
+    await db.end();
+  }
   await me.goto("/payments?advance=new");
   await me.waitFor("document.querySelector('[data-panel]')");
   await me.eval("document.querySelector('[data-panel] .overflow-auto').scrollTop = 0");
