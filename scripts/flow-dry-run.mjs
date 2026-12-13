@@ -474,6 +474,18 @@ try {
   record("clearing the search brings the full list back", await me.waitFor("!document.querySelector('[data-found]') && document.querySelectorAll('a[title=\"Download PDF\"]').length >= 5"));
   void alphaId;
 
+  // The Clients list says how many teams the college has.
+  await me.goto("/clients");
+  const countIn = (rows) => `[...document.querySelectorAll(${JSON.stringify(rows)})].find((r) => r.innerText.includes(${JSON.stringify(COLLEGE)}) && r.offsetParent)?.querySelector('[data-team-count]')?.innerText.trim() ?? ''`;
+  record("the Clients list shows the college has 3 teams", await me.waitFor(`${countIn("tbody tr")} === '3 teams'`), await me.eval(countIn("tbody tr")));
+  record("a client with one team shows no count", await me.eval("[...document.querySelectorAll('tbody tr')].filter((r) => r.querySelector('[data-team-count]')).every((r) => parseInt(r.querySelector('[data-team-count]').innerText.trim(), 10) >= 2)"));
+  record("the Clients filter has no Agent choice", !(await me.eval("[...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Agent' && b.offsetParent)")));
+  await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await me.goto("/clients");
+  record("on a phone too, under the college's name", await me.waitFor(`${countIn("[data-phone-clients] li")} === '3 teams'`), await me.eval(countIn("[data-phone-clients] li")));
+  await me.shot("clients-team-count-phone");
+  await me.send("Emulation.clearDeviceMetricsOverride");
+
   // The same college in Clients: its teams inside it, each with its bills.
   const collegeId = (await one("select id from clients where name = $1", [COLLEGE])).id;
   await me.goto(`/clients?open=${collegeId}`);

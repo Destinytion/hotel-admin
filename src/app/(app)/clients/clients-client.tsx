@@ -4,7 +4,7 @@ import { DateInput } from "@/components/date-input";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "@/components/link";
 import { useRouter } from "next/navigation";
-import { CaretDown, MagnifyingGlass, Phone, Plus, WhatsappLogo } from "@phosphor-icons/react";
+import { CaretDown, MagnifyingGlass, Phone, Plus, UsersThree, WhatsappLogo } from "@phosphor-icons/react";
 import {
   Button,
   EmptyState,
@@ -57,6 +57,8 @@ export type ClientRow = {
   /** Goes up on every save; used to notice someone else's change. */
   version: number;
   changedBy: string;
+  /** How many teams its issued bills are for; shown in the list from two. */
+  teams: number;
 };
 
 const emptyContact = (): ContactInput => ({ name: "", role: "", phone: "", email: "" });
@@ -76,7 +78,10 @@ const TYPE_LABEL: Record<ClientType, string> = {
   agent: "Agent",
   individual: "Individual",
 };
-const FILTERS = ["all", "company", "agent", "individual"] as const;
+const teamsLabel = (n: number) => `${n} teams`;
+
+// No Agent filter: agents are listed under All.
+const FILTERS = ["all", "company", "individual"] as const;
 
 const blank = (): ClientInput => ({
   name: "",
@@ -303,6 +308,12 @@ export function ClientsClient({
                         >
                           {c.name}
                         </button>
+                        {c.teams > 1 ? (
+                          <span data-team-count className="ml-2 inline-flex h-[22px] items-center gap-1 rounded-full bg-sunken px-2 align-[1px] text-[12px] font-semibold text-fg-2">
+                            <UsersThree size={13} />
+                            {teamsLabel(c.teams)}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="px-3 text-fg-2">{TYPE_LABEL[c.type]}</td>
                       <td className="px-3 text-fg-2">
@@ -357,9 +368,18 @@ export function ClientsClient({
                                 <span className="block truncate text-[15px] font-semibold text-fg">{c.name}</span>
                                 <span className="block truncate text-body text-fg-2">
                                   {/* The contact person, or the phone when the contact is the client. */}
-                                  {[TYPE_LABEL[c.type], c.contactName && c.contactName.toLowerCase() !== c.name.toLowerCase() ? c.contactName : c.contactPhone]
-                                    .filter(Boolean)
-                                    .join(" · ")}
+                                  {TYPE_LABEL[c.type]}
+                                  {c.teams > 1 ? (
+                                    <>
+                                      {" · "}
+                                      <span data-team-count className="font-semibold text-fg">{teamsLabel(c.teams)}</span>
+                                    </>
+                                  ) : null}
+                                  {c.contactName && c.contactName.toLowerCase() !== c.name.toLowerCase()
+                                    ? ` · ${c.contactName}`
+                                    : c.contactPhone
+                                      ? ` · ${c.contactPhone}`
+                                      : ""}
                                 </span>
                               </span>
                               {g.key === "settled" ? null : (

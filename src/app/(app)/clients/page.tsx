@@ -27,6 +27,7 @@ async function ClientsContent({ searchParams }: { searchParams: SearchParams }) 
     last_activity: string;
     version: number;
     changed_by: string;
+    teams: number;
     contacts: ClientRow["contacts"];
   }>(sql`
     select
@@ -42,6 +43,14 @@ async function ClientsContent({ searchParams }: { searchParams: SearchParams }) 
         from client_contacts cc where cc.client_id = c.id
       ), '[]'::jsonb) as contacts,
       (coalesce(b.billed, 0) - coalesce(p.paid, 0))::float8 as outstanding,
+      -- Its teams, counted as the client's Teams list groups them: the Team on each issued
+      -- bill (a quotation's event when there is none), letters and digits only, any case.
+      (
+        select count(distinct t.key)::int from (
+          select lower(btrim(regexp_replace(coalesce(nullif(btrim(tb.data->'details'->>'bookingRef'), ''), btrim(tb.data->'details'->>'eventName'), ''), '[^a-zA-Z0-9]+', ' ', 'g'))) as key
+          from bills tb where tb.client_id = c.id and tb.status <> 'draft'
+        ) t where t.key <> ''
+      ) as teams,
       (not exists (select 1 from bills x where x.client_id = c.id)
         and not exists (select 1 from payments y where y.client_id = c.id)) as can_delete,
       (greatest(c.updated_at, b.last, p.last, n.last) at time zone 'Asia/Kolkata')::date::text as last_activity
@@ -83,6 +92,7 @@ async function ClientsContent({ searchParams }: { searchParams: SearchParams }) 
     lastActivity: r.last_activity,
     version: r.version,
     changedBy: r.changed_by,
+    teams: r.teams,
   }));
 
   // Search links here with ?open=<client> or ?new=1. A new key starts the
