@@ -42,8 +42,10 @@ export type BillRow = {
   madeBy: string;
 };
 
-const FILTERS = ["all", "draft", "final", "cancelled"] as const;
-const FILTER_LABEL = { all: "All", draft: "Drafts", final: "Issued", cancelled: "Cancelled or declined" };
+const FILTERS = ["all", "draft", "final", "confirmed", "cancelled"] as const;
+const FILTER_LABEL = { all: "All", draft: "Drafts", final: "Issued", confirmed: "Confirmed", cancelled: "Cancelled or declined" };
+/** A booking with a confirmation: an issued quotation or proforma with money received on it, invoiced since or not. */
+const isConfirmed = (r: BillRow) => r.status === "final" && !r.isSale && r.confirmed;
 
 const hrefFor = (row: BillRow) =>
   row.status === "draft" ? `/bill-generator?bill=${row.id}` : `/bills/${row.id}`;
@@ -96,13 +98,14 @@ function byCollege(rows: BillRow[]): CollegeGroup[] {
   bills, drafts, money to collect, paid, and the closed ones (declined,
   revised, converted, cancelled) kept out of the way.
 */
-const PHONE_FILTERS = ["all", "drafts", "collect", "paid", "closed"] as const;
+const PHONE_FILTERS = ["all", "drafts", "confirmed", "collect", "paid", "closed"] as const;
 type PhoneFilter = (typeof PHONE_FILTERS)[number];
-const PHONE_LABEL: Record<PhoneFilter, string> = { all: "All", drafts: "Drafts", collect: "To collect", paid: "Paid", closed: "Closed" };
+const PHONE_LABEL: Record<PhoneFilter, string> = { all: "All", drafts: "Drafts", confirmed: "Confirmed", collect: "To collect", paid: "Paid", closed: "Closed" };
 const closed = (r: BillRow) => r.status === "cancelled" || (r.status === "final" && !r.isSale && r.converted);
 const PHONE_TEST: Record<PhoneFilter, (r: BillRow) => boolean> = {
   all: (r) => !closed(r),
   drafts: (r) => r.status === "draft",
+  confirmed: isConfirmed,
   collect: (r) => stillDue(r) > 0.004,
   paid: (r) => r.status === "final" && r.isSale && r.paid >= r.total,
   closed,
@@ -283,7 +286,7 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
   const ofCompany = picked ? rows.filter((r) => r.companyId === picked.id) : rows;
   // The months that have bills, newest first.
   const months = [...new Set(ofCompany.map((r) => r.billDate.slice(0, 7)))].sort().reverse();
-  const inView = ofCompany.filter((r) => (filter === "all" || r.status === filter) && (!month || r.billDate.startsWith(month)));
+  const inView = ofCompany.filter((r) => (filter === "all" || (filter === "confirmed" ? isConfirmed(r) : r.status === filter)) && (!month || r.billDate.startsWith(month)));
   // What a search looks through: the number, the client, the team and the event.
   const searchable = useMemo(() => new Map(rows.map((r) => [r.id, ` ${words([r.number ?? "", r.client, r.team, r.event].join(" "))} `])), [rows]);
   const asked = words(query);
@@ -306,7 +309,7 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
     cx("flex h-12 w-full items-center gap-2.5 text-left text-[15px]", on ? "font-semibold text-fg" : "text-fg-2");
   const downloadHref =
     month && filter !== "draft"
-      ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : ""}${picked ? `&company=${picked.id}` : ""}`
+      ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : filter === "confirmed" ? "&status=confirmed" : ""}${picked ? `&company=${picked.id}` : ""}`
       : null;
   const shown = picked ? ofCompany.length : rows.length;
 

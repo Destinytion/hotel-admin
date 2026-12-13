@@ -474,6 +474,34 @@ try {
   record("clearing the search brings the full list back", await me.waitFor("!document.querySelector('[data-found]') && document.querySelectorAll('a[title=\"Download PDF\"]').length >= 5"));
   void alphaId;
 
+  // Confirmed: every booking with money received on it (and so a confirmation), in one list.
+  const confirmedIds = (await db.query("select b.id from bills b where b.status = 'final' and not b.is_sale and exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')")).rows.map((r) => r.id);
+  await me.eval("[...document.querySelectorAll('[role=group][aria-label=Status] button')].find((b) => b.innerText.trim() === 'Confirmed').click()");
+  await new Promise((r) => setTimeout(r, 400));
+  const listed = async (rows) =>
+    me.eval(`[...document.querySelectorAll(${JSON.stringify(rows)})].filter((r) => r.offsetParent).map((r) => ({ id: (r.querySelector('a[href^="/bills/"]')?.getAttribute('href') ?? '').split('/').pop(), status: (r.cells ? r.cells[5]?.innerText : r.innerText)?.trim() ?? '' }))`);
+  let confirmedRows = await listed("table tbody tr");
+  record(
+    "Confirmed lists every booking with a confirmation, Team Pegasus's among them",
+    confirmedRows.length === confirmedIds.length && confirmedIds.every((id) => confirmedRows.some((r) => r.id === id)) && confirmedRows.some((r) => r.id === pegId),
+    `${confirmedRows.length} listed, ${confirmedIds.length} expected`,
+  );
+  record("and nothing else: each says Confirmed or Converted", confirmedRows.every((r) => /Confirmed|Converted/.test(r.status)), JSON.stringify(confirmedRows.map((r) => r.status)));
+  await me.shot("bills-confirmed-desktop", true);
+  await me.eval("[...document.querySelectorAll('[role=group][aria-label=Status] button')].find((b) => b.innerText.trim() === 'All').click()");
+  // On a phone: Confirmed in the Filter panel.
+  await me.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await me.goto("/bills");
+  await me.ready("[data-phone-filter]");
+  await me.clickSel("[data-phone-filter]");
+  await me.waitFor("document.querySelector('[data-filter-sheet]')");
+  await me.eval("[...document.querySelectorAll('[data-filter-sheet] button')].find((b) => b.innerText.trim() === 'Confirmed').click()");
+  record("on a phone, the Filter panel has Confirmed and counts them", await me.waitFor(`document.querySelector('[data-filter-done]')?.innerText.trim() === ${JSON.stringify(confirmedIds.length === 1 ? "Show 1 bill" : `Show ${confirmedIds.length} bills`)}`), await me.eval("document.querySelector('[data-filter-done]')?.innerText"));
+  await me.clickSel("[data-filter-done]");
+  record("and lists them", await me.waitFor(`document.querySelectorAll('[data-phone-bills] li').length === ${confirmedIds.length}`));
+  await me.shot("bills-confirmed-phone");
+  await me.send("Emulation.clearDeviceMetricsOverride");
+
   // The Clients list says how many teams the college has.
   await me.goto("/clients");
   const countIn = (rows) => `[...document.querySelectorAll(${JSON.stringify(rows)})].find((r) => r.innerText.includes(${JSON.stringify(COLLEGE)}) && r.offsetParent)?.querySelector('[data-team-count]')?.innerText.trim() ?? ''`;

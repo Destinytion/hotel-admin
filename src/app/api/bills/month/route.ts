@@ -13,7 +13,8 @@ import { companyPictures, type CompanyPictures } from "@/server/doc-assets";
   /api/bills/month?month=2026-11. Issued and cancelled documents of every
   format, in a folder per format (GST Bill, Non-GST Bill, Proforma Invoice,
   Quotation); drafts have no number and are left out. &status=final or
-  &status=cancelled keeps only those; &company=<id> keeps one company's.
+  &status=cancelled keeps only those, &status=confirmed only the bookings
+  with a confirmation (money received on a quotation or proforma); &company=<id> keeps one company's.
   Signed-in people only.
 
   The ZIP is streamed out as each PDF is made: the host refuses a reply over
@@ -33,7 +34,7 @@ export async function GET(request: Request) {
   const month = url.searchParams.get("month") ?? "";
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return new Response("Pick a month.", { status: 400 });
   const status = url.searchParams.get("status");
-  const statuses = status === "final" ? ["final"] : status === "cancelled" ? ["cancelled"] : ["final", "cancelled"];
+  const statuses = status === "final" || status === "confirmed" ? ["final"] : status === "cancelled" ? ["cancelled"] : ["final", "cancelled"];
   const first = `${month}-01`;
   const company = url.searchParams.get("company");
   if (company && !isUuid(company)) return new Response("No such company.", { status: 400 });
@@ -47,6 +48,10 @@ export async function GET(request: Request) {
       and b.bill_date < (${first}::date + interval '1 month')
       and b.status in (${sql.join(statuses.map((s) => sql`${s}`), sql`, `)})
       ${company ? sql`and b.company_id = ${company}` : sql``}
+      ${status === "confirmed"
+        ? sql`and not b.is_sale
+          and exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')`
+        : sql``}
     order by f.name, b.bill_date, b.number
   `);
   if (!rows.rows.length) return new Response("No bills in this month.", { status: 404 });
