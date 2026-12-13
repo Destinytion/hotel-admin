@@ -29,8 +29,8 @@ const rows = async (text, params = []) => (await db.query(text, params)).rows;
 const one = async (text, params = []) => (await rows(text, params))[0];
 
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-const plusDays = (n) => {
-  const d = new Date(`${today}T00:00:00Z`);
+const plusDays = (n, start = today) => {
+  const d = new Date(`${start}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
@@ -224,7 +224,8 @@ async function prepareBill(p, { client, room, night, rooms, other }) {
     await p.click("Add room");
     await p.waitFor("document.querySelector('#line-1-room')");
     await p.selectByText("#line-1-room", room);
-    await p.setInput("#line-1-in", night);
+    await p.setInput("#d-in", night);
+    await p.setInput("#d-out", plusDays(1, night));
     await p.setInput("#line-1-qty", rooms);
     // The rate box starts empty; wait until the inventory price has filled it.
     await p.waitFor(`Number(document.querySelector('#line-1-rate').value) > 0`);
@@ -378,7 +379,8 @@ try {
     await chitra.click("Add room");
     await chitra.waitFor("document.querySelector('#line-1-room')");
     await chitra.selectByText("#line-1-room", ROOM);
-    await chitra.setInput("#line-1-in", watchNight);
+    await chitra.setInput("#d-in", watchNight);
+    await chitra.setInput("#d-out", plusDays(1, watchNight));
     const sawFive = await chitra.sees("5 of 5 left for these nights.");
     await prepareBill(dev, { client: "Client D", room: ROOM, night: watchNight, rooms: 3 });
     await dev.clickNow("Create bill");

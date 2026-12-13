@@ -41,7 +41,8 @@ import {
   type Layout,
   type ScheduleRow,
 } from "@/lib/bill-document";
-import { addDays, fmtDate, inr, isISODate, round2, shortCompanyName } from "@/lib/format";
+import { fmtDate, inr, isISODate, round2, shortCompanyName } from "@/lib/format";
+import { roomCheckOut, roomDateBounds, roomDateProblem, roomDates, usesCustomDates } from "@/lib/room-dates";
 import { BAND_QUOTATION_NOTE, quotationNote } from "@/lib/doc-styles";
 import type { StayAvailability } from "@/server/availability";
 import { checkAvailability, deleteDraft, saveBill } from "./actions";
@@ -85,6 +86,8 @@ type Line = {
   extra: string;
   checkIn: string;
   nights: number;
+  pendingCheckOut?: string;
+  customDates?: boolean;
   quantity: number;
   rate: number;
   /** Room: the rate after the event's discount ("Disc. rate"), 0 when there is none. The amount uses it when set. */
@@ -169,7 +172,10 @@ const clientDetails = (c: Options["clients"][number]): DocClient => ({
 /** Rooms: nights x rooms x rate. Any other item: quantity x days x rate. */
 /** The rate a line is charged at: a room's discounted rate when it has one, else its rate. */
 const chargedRate = (l: Pick<Line, "kind" | "rate" | "discountedRate">) => (l.kind === "room" && l.discountedRate > 0 ? l.discountedRate : l.rate);
-const lineAmount = (l: Line) => round2(Math.max(l.nights, 1) * l.quantity * chargedRate(l));
+const lineAmount = (l: Line) => {
+  if (l.kind === "room" && !(l.nights > 0 && l.checkIn)) return 0;
+  return round2(Math.max(l.nights, 1) * l.quantity * chargedRate(l));
+};
 
 const toNumber = (v: string) => {
   const n = Number(v);
@@ -355,24 +361,17 @@ function GeneratorForm({
     }
   }
 
-  /*
-    The booking's dates are typed once. Room lines that were following them
-    (same check-in and nights as before) move with them, so a change of
-    dates does not have to be made twice.
-  */
   function setDetail(patch: Partial<BookingDetails>) {
     touch();
     const next = { ...details, ...patch };
     setDetails(next);
     if (!("checkIn" in patch) && !("checkOut" in patch)) return;
-    const newDays = stayDays(next.checkIn, next.checkOut);
-    if (!isISODate(next.checkIn)) return;
     for (const line of lines) {
       if (line.kind !== "room") continue;
-      const following = line.checkIn === details.checkIn || (!details.checkIn && line.checkIn === today);
-      const sameNights = line.nights === stay || (!stay && line.nights === 1);
-      if (!following || !sameNights) continue;
-      void changeLine(line, { checkIn: next.checkIn, ...(newDays ? { nights: newDays } : {}) }, line.rate === 0);
+      // Keep independent stays intact, including when the new bounds cross them.
+      const customDates = usesCustomDates(details, line);
+      const dates = customDates ? {} : roomDates(next.checkIn, next.checkOut);
+      void changeLine(line, { ...dates, customDates }, !customDates && line.rate === 0, next);
     }
   }
 
@@ -401,7 +400,7 @@ function GeneratorForm({
     setLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
 
   /** Updates a line and, for rooms, asks the server what is left for those nights. */
-  async function changeLine(line: Line, patch: Partial<Line>, takePrice = false) {
+  async function changeLine(line: Line, patch: Partial<Line>, takePrice = false, booking = details) {
     touch();
     const next = { ...line, ...patch };
     patchLine(line.id, patch);
@@ -435,10 +434,11 @@ function GeneratorForm({
     if (takePrice) wantPrice.current[line.id] = true;
 
     const request = (requestNo.current[line.id] = (requestNo.current[line.id] ?? 0) + 1);
-    if (!next.roomTypeId || !isISODate(next.checkIn) || !Number.isInteger(next.nights) || next.nights < 1) {
+    if (!next.roomTypeId || roomDateProblem(booking, next)) {
       setAvailability((a) => ({ ...a, [line.id]: undefined }));
       return;
     }
+    if ("checkIn" in patch || "roomTypeId" in patch) setAvailability((a) => ({ ...a, [line.id]: undefined }));
     const result = await checkAvailability(next.roomTypeId, next.checkIn, next.nights, billId);
     if (requestNo.current[line.id] !== request || !result.ok) return;
     setAvailability((a) => ({ ...a, [line.id]: result.data }));
@@ -463,8 +463,7 @@ function GeneratorForm({
         description: "",
         extra: "",
         // A room starts on the booking's dates, if they are typed.
-        checkIn: kind === "room" ? (isISODate(details.checkIn) ? details.checkIn : today) : "",
-        nights: kind === "room" && stay ? stay : 1,
+        ...(kind === "room" ? { ...roomDates(details.checkIn, details.checkOut), customDates: false } : { checkIn: "", nights: 1 }),
         quantity: 1,
         rate: 0,
         discountedRate: 0,
@@ -481,14 +480,14 @@ function GeneratorForm({
   // people may be selling the same rooms. Finalising checks again regardless.
   const recheck = useCallback(() => {
     for (const line of lines) {
-      if (line.kind !== "room" || line.manual || !line.roomTypeId || !isISODate(line.checkIn) || line.nights < 1) continue;
+      if (line.kind !== "room" || line.manual || !line.roomTypeId || roomDateProblem(details, line)) continue;
       const request = (requestNo.current[line.id] = (requestNo.current[line.id] ?? 0) + 1);
       void checkAvailability(line.roomTypeId, line.checkIn, line.nights, billId).then((result) => {
         if (requestNo.current[line.id] !== request || !result.ok) return;
         setAvailability((a) => ({ ...a, [line.id]: result.data }));
       });
     }
-  }, [lines, billId]);
+  }, [lines, billId, details]);
   useEvery(15, recheck);
 
   // Someone else saved this same draft after it was opened here.
@@ -525,6 +524,7 @@ function GeneratorForm({
     lines: (skipUnfinished ? lines.filter((l) => !unfinished(l)) : lines).map((l) => ({
       kind: l.kind,
       manual: l.manual,
+      customDates: l.kind === "room" && usesCustomDates(details, l),
       roomTypeId: l.roomTypeId,
       // A room from inventory sends only its sharing and meals; its name comes from the inventory.
       description: l.kind === "room" && !l.manual ? l.extra.trim() : savedDescription(l),
@@ -561,8 +561,14 @@ function GeneratorForm({
       if (!(l.quantity > 0)) {
         return { message: `${where}: enter ${l.kind === "room" ? "how many rooms" : "a quantity"}, 1 or more.`, field: `${box}-qty` };
       }
-      if (!(l.nights >= 1)) {
-        return { message: `${where}: ${l.kind === "room" ? "nights" : "days"} must be 1 or more.`, field: l.kind === "room" ? `${box}-nights` : `${box}-days` };
+      if (l.kind === "room") {
+        const problem = roomDateProblem(details, l);
+        if (problem) return {
+          message: `${where}: ${problem.message}`,
+          field: problem.field.startsWith("d-") ? problem.field : `${box}-${problem.field}`,
+        };
+      } else if (!(l.nights >= 1)) {
+        return { message: `${where}: days must be 1 or more.`, field: `${box}-days` };
       }
     }
     if (quote && scheduled > total + 0.004) {
@@ -708,7 +714,9 @@ function GeneratorForm({
     latest.current = snapshotJson;
   }, [snapshotJson]);
   // Not while Start fresh is asking whether to clear it.
-  const canAutosave = dirty && !pending && !confirming && !confirmFresh && !stale && auto !== "saving" && billTo.name.trim() !== "";
+  // A quiet save replaces all saved lines. Never drop a room while its dates are being edited.
+  const dateConflict = lines.some((l) => l.kind === "room" && roomDateProblem(details, l));
+  const canAutosave = !dateConflict && dirty && !pending && !confirming && !confirmFresh && !stale && auto !== "saving" && billTo.name.trim() !== "";
   const saveQuietly = useEffectEvent(async () => {
     const typingName = document.activeElement instanceof HTMLElement && document.activeElement.id === "client";
     // Sheets exist only on a phone; on a wide screen a line just added counts as "open" but nothing is covering the form.
@@ -1142,7 +1150,7 @@ function GeneratorForm({
                       rooms={options.rooms}
                       services={options.services}
                       availability={availability[line.id]}
-                      booking={{ checkIn: details.checkIn, nights: stay }}
+                      booking={details}
                       onChange={(patch, takePrice) => changeLine(line, patch, takePrice)}
                       onRemove={() => removeLine(line.id)}
                     />
@@ -1458,7 +1466,7 @@ function GeneratorForm({
             <div className="flex flex-wrap items-center gap-3 max-md:gap-2">
               <div className="mr-auto min-w-0">
                 <p data-save-state className="text-ui text-fg-3">
-                  {auto === "saving" ? "Saving" : auto === "failed" && dirty ? "Not saved yet" : saved || "Total"}
+                  {auto === "saving" ? "Saving" : (auto === "failed" || dateConflict) && dirty ? "Not saved yet" : saved || "Total"}
                 </p>
                 <p className="text-title font-semibold tracking-tight text-fg tabular-nums">{inr(total)}</p>
               </div>
@@ -1550,23 +1558,22 @@ function LineEditor({
   rooms: Options["rooms"];
   services: Options["services"];
   availability: StayAvailability | undefined;
-  /** The booking's check-in and nights, typed once at the top. */
-  booking: { checkIn: string; nights: number };
+  booking: Pick<BookingDetails, "checkIn" | "checkOut">;
   onChange: (patch: Partial<Line>, takePrice?: boolean) => void;
   onRemove: () => void;
 }) {
   const p = `line-${line.id}`;
   const room = line.kind === "room";
   const stockRoom = room && !line.manual;
-  /*
-    A room stays on the booking's dates, which are typed once at the top and
-    moved with it when they change. Its own dates show only when asked for
-    (a split stay), or when they already differ, or before the booking has dates.
-  */
-  const bookingDated = isISODate(booking.checkIn) && booking.nights > 0;
-  const onBookingDates = bookingDated && line.checkIn === booking.checkIn && line.nights === booking.nights;
-  const [ownDates, setOwnDates] = useState(false);
-  const showDates = room && (!onBookingDates || ownDates);
+  const bookingDates = roomDates(booking.checkIn, booking.checkOut);
+  const custom = room && usesCustomDates(booking, line);
+  const problem = room ? roomDateProblem(booking, line) : null;
+  const checkOut = roomCheckOut(line);
+  const bounds = room ? roomDateBounds(booking, line.checkIn) : null;
+  const showDates = custom || (bounds && Boolean(problem));
+  const amount = room && !line.nights ? "—" : inr(lineAmount(line));
+  const changeDates = (start: string, end: string) =>
+    onChange({ ...roomDates(start, end), customDates: true }, start !== line.checkIn || line.rate === 0);
 
   let note: { text: string; bad: boolean } | null = null;
   if (line.kind === "room" && line.manual) {
@@ -1602,9 +1609,9 @@ function LineEditor({
       title={room ? "Room" : "Item"}
       line={named || (room ? "Add the room" : "Add the item")}
       empty={!named}
-      sub={note?.bad ? note.text : counted}
-      bad={note?.bad}
-      right={inr(lineAmount(line))}
+      sub={problem?.message ?? (note?.bad ? note.text : counted)}
+      bad={Boolean(problem || note?.bad)}
+      right={amount}
       startOpen={startOpen}
       onRemove={onRemove}
       className="md:@container md:rounded-lg md:border md:border-line md:p-3"
@@ -1613,11 +1620,9 @@ function LineEditor({
       <div
         className={cx(
           "grid grid-cols-2 gap-3 @xl:items-end",
-          room && showDates
-            ? "@xl:grid-cols-[170px_70px_70px_minmax(0,1fr)_minmax(0,1fr)_36px]"
-            : room
-              ? "@xl:grid-cols-[110px_minmax(0,1fr)_minmax(0,1fr)_36px]"
-              : "grid-cols-3 @xl:grid-cols-[90px_90px_140px_minmax(0,1fr)_36px]",
+          room
+            ? "@xl:grid-cols-[110px_minmax(0,1fr)_minmax(0,1fr)_36px]"
+            : "grid-cols-3 @xl:grid-cols-[90px_90px_140px_minmax(0,1fr)_36px]",
         )}
       >
         {stockRoom ? (
@@ -1697,27 +1702,37 @@ function LineEditor({
         ) : null}
 
         {showDates ? (
-          <>
-            <Field label="Check-in" htmlFor={`${p}-in`} className="max-md:col-span-full">
+          <div className="col-span-full grid grid-cols-2 gap-x-2 gap-y-1">
+            <Field label="Check-in" htmlFor={`${p}-in`} className="min-w-0">
               <DateInput
                 id={`${p}-in`}
                 clearLabel="Clear room check-in date"
                 value={line.checkIn}
-                onValueChange={(value) => onChange({ checkIn: value }, true)}
+                disabled={!bounds}
+                min={bounds?.first}
+                max={bounds?.last}
+                aria-invalid={problem?.field === "in"}
+                aria-describedby={problem?.field === "in" ? `${p}-date-error` : undefined}
+                onValueChange={(value) => changeDates(value, checkOut)}
               />
             </Field>
-            <Field label="Nights" htmlFor={`${p}-nights`}>
-              <Input
-                id={`${p}-nights`}
-                type="number"
-                min={1}
-                inputMode="numeric"
-                value={line.nights || ""}
-                onChange={(e) => onChange({ nights: Math.floor(toNumber(e.target.value)) })}
-                className="tabular-nums"
+            <Field label="Check-out" htmlFor={`${p}-out`} className="min-w-0">
+              <DateInput
+                id={`${p}-out`}
+                clearLabel="Clear room check-out date"
+                value={checkOut}
+                disabled={!bounds}
+                min={bounds?.earliestEnd}
+                max={bounds?.latestEnd}
+                aria-invalid={problem?.field === "out"}
+                aria-describedby={problem?.field === "out" ? `${p}-date-error` : undefined}
+                onValueChange={(value) => changeDates(line.checkIn, value)}
               />
             </Field>
-          </>
+            <output id={`${p}-nights`} htmlFor={`${p}-in ${p}-out`} className="col-span-full text-ui text-fg-3">
+              {line.nights ? `${line.nights} night${line.nights === 1 ? "" : "s"}` : "Nights —"}
+            </output>
+          </div>
         ) : null}
 
         <Field label={line.kind === "room" ? "Rooms" : "Qty"} htmlFor={`${p}-qty`}>
@@ -1795,17 +1810,19 @@ function LineEditor({
         </Button>
       </div>
 
-      {room && bookingDated ? (
+      {problem ? (
+        <p id={`${p}-date-error`} className="mt-2 text-ui font-medium text-bad" aria-live="polite">
+          {problem.message}
+        </p>
+      ) : null}
+      {bounds ? (
         <p data-room-dates className="mt-2 text-ui text-fg-3">
-          {showDates && !onBookingDates ? (
+          {custom ? (
             <>
               Its own dates.{" "}
               <button
                 type="button"
-                onClick={() => {
-                  setOwnDates(false);
-                  onChange({ checkIn: booking.checkIn, nights: booking.nights }, line.rate === 0);
-                }}
+                onClick={() => onChange({ ...bookingDates, customDates: false }, line.rate === 0)}
                 className="font-medium text-accent hover:underline"
               >
                 Use the booking dates
@@ -1813,10 +1830,10 @@ function LineEditor({
             </>
           ) : (
             <>
-              {fmtDate(booking.checkIn)} to {fmtDate(addDays(booking.checkIn, booking.nights))}, {booking.nights} night
-              {booking.nights > 1 ? "s" : ""}, as booked.{" "}
+              {fmtDate(booking.checkIn)} to {fmtDate(booking.checkOut)}, {bookingDates.nights} night
+              {bookingDates.nights > 1 ? "s" : ""}, as booked.{" "}
               {showDates ? null : (
-                <button type="button" onClick={() => setOwnDates(true)} className="inline-flex items-center font-medium text-accent hover:underline pointer-coarse:min-h-10">
+                <button type="button" onClick={() => onChange({ customDates: true })} className="inline-flex items-center font-medium text-accent hover:underline pointer-coarse:min-h-10">
                   Different dates?
                 </button>
               )}
@@ -1833,7 +1850,7 @@ function LineEditor({
       <div className="mt-2 flex items-baseline justify-between gap-3 text-ui">
         <span className={note?.bad ? "font-medium text-bad" : "text-fg-3"}>{note?.text ?? ""}</span>
         <span className="text-fg-2 tabular-nums">
-          Amount <span className="font-medium text-fg">{inr(lineAmount(line))}</span>
+          Amount <span className="font-medium text-fg">{amount}</span>
         </span>
       </div>
     </PhoneSheet>

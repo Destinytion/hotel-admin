@@ -161,6 +161,8 @@ async function newBill() {
   await ready("#company");
   await selectByText("#format", "Invoice without tax line");
   await setValue("#client", "Orbit Holidays");
+  await setValue("#d-in", TODAY);
+  await setValue("#d-out", addDays(TODAY, 5));
 }
 
 async function finalise() {
@@ -231,8 +233,9 @@ try {
   await waitFor("document.getElementById('line-3-desc')");
   record("a typed room says it does not touch inventory", await sees("Not from inventory"));
   await setValue("#line-3-desc", "Deluxe, Sea Hotel, Goa");
+  await click("Different dates?");
   await setValue("#line-3-in", addDays(TODAY, 1));
-  await setValue("#line-3-nights", 2);
+  await setValue("#line-3-out", addDays(TODAY, 3));
   await setValue("#line-3-qty", 2);
   await setValue("#line-3-rate", 6000);
   const expectedTotal = 2 * 2750 + 6000 + 2 * 2 * 6000;
@@ -256,7 +259,7 @@ try {
     (await value("#line-1-desc")) === "Airport transfer\nInnova, both ways" &&
       (await value("#line-2-desc")) === "Visa assistance\nUAE tourist visa, 30 days\nIncludes insurance" &&
       (await value("#line-3-desc")) === "Deluxe, Sea Hotel, Goa" &&
-      (await value("#line-3-nights")) === "2" &&
+      (await value("#line-3-out")) === addDays(TODAY, 3) && (await value("#line-3-nights")) === "2 nights" &&
       (await ev("[...document.querySelectorAll('[data-line-kind]')].map((l) => l.dataset.lineKind).join(',')")) === "item,item,typed-room",
   );
 

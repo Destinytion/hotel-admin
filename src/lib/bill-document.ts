@@ -416,7 +416,7 @@ export function splitDescription(line: DocLine) {
 }
 
 /** Days to print for a line: always for a room; for anything else only when it is charged per day. */
-export const daysShown = (line: DocLine) => (line.kind === "room" || line.nights > 1 ? String(line.nights || 1) : "-");
+export const daysShown = (line: DocLine) => (line.nights > 1 || (line.kind === "room" && line.nights === 1) ? String(line.nights) : "-");
 
 /** "GSTIN: 23AERPU4151P1ZR", unless the number is already written with its label. */
 export function gstinLine(value: string) {

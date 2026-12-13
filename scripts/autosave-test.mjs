@@ -28,6 +28,11 @@ const state = () => me.eval("document.querySelector('[data-save-state]')?.innerT
 const saved = (ms = 12000) => me.waitFor("document.querySelector('[data-save-state]')?.innerText === 'Draft saved.'", ms);
 const lastLine = () => me.eval("[...document.querySelectorAll('li[data-line-kind]')].pop().querySelector('[id$=-qty]').id.replace(/-qty$/, '')");
 const run = Date.now().toString(36).slice(-4).toUpperCase();
+async function addRoom() {
+  await me.setValue("#d-in", "2026-12-12");
+  await me.setValue("#d-out", "2026-12-13");
+  await me.click("Add room");
+}
 const NAME = `Autosave College ${run}`;
 
 try {
@@ -47,11 +52,17 @@ try {
   record("nothing is saved while the client's name is being typed", !(await me.eval("location.search.includes('bill=')")) && (await state()) === "Total", await state());
   await me.eval("document.getElementById('client').blur()");
   record("once the name is typed, the bill saves itself as a draft, with no charge yet", (await saved()) && (await me.eval("location.search.includes('bill=')")), await state());
-  await me.click("Add room");
+  await addRoom();
   await pause(300);
   let line = await lastLine();
   await me.setValue(`#${line}-desc`, "Deluxe Room, Hotel RS Inn");
   await me.setValue(`#${line}-rate`, 2500);
+  await me.click("Different dates?");
+  await me.setValue(`#${line}-out`, "");
+  await pause(3000);
+  record("clearing check-out pauses saving and clears the night count",
+    (await state()) === "Not saved yet" && await me.eval(`document.querySelector('#${line}-nights').textContent === 'Nights —'`));
+  await me.setValue(`#${line}-out`, "2026-12-13");
   // Something only this form's boxes carry, to tell whether the form was started again.
   await me.eval(`document.getElementById('${line}-rate').focus(); document.getElementById('client').dataset.same = 'yes'`);
   record("a charge added is saved a moment after the typing stops", await saved(), await state());
@@ -81,6 +92,19 @@ try {
   await me.goto(`/bill-generator?bill=${billId}`);
   await me.ready("#client");
   record("the draft opens with what was typed", (await me.eval("document.getElementById('client').value")) === NAME && (await me.eval("document.getElementById('d-hotel').value")) === "Radisson Blu, Indore");
+  await me.setValue("#d-out", "2026-12-16");
+  record("a custom stay matching the old booking stays independent after reopening",
+    await me.eval(`document.querySelector('#${line}-out')?.value === '2026-12-13'`));
+  await me.click("Use the booking dates");
+  await me.setValue("#d-out", "2026-12-15");
+  await me.click("Different dates?");
+  record("inherited dates follow the booking until customized",
+    await me.eval(`document.querySelector('#${line}-nights').textContent === '3 nights'`));
+  await me.setValue("#d-out", "2026-12-14");
+  record("shortening the booking flags the conflict without shortening the room",
+    await me.eval(`document.querySelector('#${line}-date-error')?.textContent.includes('cannot be after') && document.querySelector('#${line}-out').value === '2026-12-15'`));
+  await me.setValue("#d-out", "2026-12-15");
+  record("expanding the booking resumes draft saving", await saved());
   await me.clickSel("[data-start-fresh]");
   record("Start fresh asks first", await me.waitFor("document.body.innerText.includes('Delete this draft and start again?')"));
   await me.click("Keep");
@@ -118,7 +142,7 @@ try {
 
   // ---- a charge not filled in yet does not stop the rest being saved ----
   await me.setValue("#client", `Unfinished ${run}`);
-  await me.click("Add room");
+  await addRoom();
   record("a room tapped but not typed does not stop the draft saving itself", (await saved()) && (await me.eval("location.search.includes('bill=')")), await state());
   await me.clickSel("[data-submit]");
   // The room type is optional, so Submit goes straight to the question before creating it.
@@ -130,7 +154,7 @@ try {
 
   // ---- a save that is refused is quiet ----
   await me.setValue("#client", `Quiet ${run}`);
-  await me.click("Add room");
+  await addRoom();
   await pause(300);
   line = await lastLine();
   await me.setValue(`#${line}-desc`, "Deluxe Room");
@@ -150,7 +174,7 @@ try {
   await me.goto("/bill-generator?format=quotation");
   await me.ready("#client");
   await me.setValue("#client", `Phone ${NAME}`);
-  await me.click("Add room");
+  await addRoom();
   await pause(500);
   line = await lastLine();
   await me.setValue(`#${line}-desc`, "Deluxe Room");

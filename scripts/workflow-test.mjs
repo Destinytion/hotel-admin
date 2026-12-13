@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const [EDGE, OUT, BASE, EMAIL, PASSWORD, TODAY] = process.argv.slice(2);
 const PORT = 9334;
+const afterToday = (days) => new Date(Date.parse(TODAY) + days * 86400000).toISOString().slice(0, 10);
 
 const edge = spawn(
   EDGE,
@@ -195,13 +196,14 @@ try {
   await selectByText("#company", "Test Company One");
   record("changing company swaps the letterhead", await waitFor("document.querySelector('article').innerText.includes('Test Company One')"));
   await setInput("#client", "Alpha Events");
+  await setInput("#d-in", TODAY);
+  await setInput("#d-out", afterToday(2));
   await clickText("Add room");
   await waitFor("document.querySelector('#line-1-room')");
   await selectByText("#line-1-room", "Deluxe, Test Hotel, Goa");
   record("room line shows what is left", await waitFor(hasText("3 of 3 left for these nights.")));
   record("rate is filled from the inventory price", await waitFor("document.querySelector('#line-1-rate').value === '5000'"), await evaluate("document.querySelector('#line-1-rate').value"));
   await setInput("#line-1-qty", "2");
-  await setInput("#line-1-nights", "2");
   await setInput("#tax", "5");
   record("total is 2 rooms x 2 nights x 5,000 plus 5%", await waitFor(hasText("₹21,000")));
   await shot("db-generator");
@@ -239,6 +241,8 @@ try {
   await ready("#company");
   await selectByText("#company", "Test Company One");
   await setInput("#client", "Beta Travel");
+  await setInput("#d-in", TODAY);
+  await setInput("#d-out", afterToday(1));
   await clickText("Add room");
   await waitFor("document.querySelector('[id$=\"-room\"]')");
   const roomSel = await evaluate("'#' + document.querySelector('[id$=\"-room\"]').id");

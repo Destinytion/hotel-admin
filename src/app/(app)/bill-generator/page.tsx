@@ -5,6 +5,7 @@ import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { addDays, todayISO } from "@/lib/format";
 import { isUuid } from "@/lib/result";
+import { roomDateProblem } from "@/lib/room-dates";
 import { inventoryInBills } from "@/lib/features";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { userName } from "@/server/activity";
@@ -180,7 +181,8 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
         .from(schema.billLines)
         .where(eq(schema.billLines.billId, bill.id))
         .orderBy(asc(schema.billLines.position));
-      const data = bill.data as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; showGstin?: boolean };
+      const data = bill.data as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; showGstin?: boolean; customRoomPositions?: number[] };
+      const details = readDetails(bill.data);
       const availability: Record<number, StayAvailability> = {};
       // The booking this was made from holds these same rooms: they are not counted against it.
       const own = await ownHolds(db, bill.id);
@@ -195,7 +197,8 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
           : [];
       await Promise.all(
         lines.map(async (l, i) => {
-          if (fromInventory && l.kind === "room" && l.roomTypeId && l.checkIn && l.nights) {
+          if (fromInventory && l.kind === "room" && l.roomTypeId && l.checkIn && l.nights &&
+              !roomDateProblem(details, { checkIn: l.checkIn, nights: l.nights })) {
             availability[i + 1] = summariseStay(
               await nights(db, l.checkIn, addDays(l.checkIn, l.nights - 1), l.roomTypeId, own),
             );
@@ -223,7 +226,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
         discountMode: !data.discountPercent && Number(data.discount ?? 0) > 0 ? "amount" : "percent",
         showGstin: Boolean(data.showGstin),
         notes: data.notes ?? "",
-        details: readDetails(bill.data),
+        details,
         schedule: readSchedule(bill.data),
         replacesNumber: replacing?.number ?? null,
         lines: lines.map((l, i) => {
@@ -239,7 +242,8 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
             description: l.kind === "other" ? l.description : l.roomTypeId && fromInventory ? "" : name,
             extra: l.kind === "room" ? rest.join(" ").trim() : "",
             checkIn: l.checkIn ?? "",
-            nights: l.nights ?? 1,
+            nights: l.nights ?? (l.kind === "room" ? 0 : 1),
+            customDates: data.customRoomPositions?.includes(l.position) || undefined,
             quantity: Number(l.quantity),
             rate: Number(l.rate),
             discountedRate: l.discountedRate ? Number(l.discountedRate) : 0,

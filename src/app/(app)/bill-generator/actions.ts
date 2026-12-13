@@ -1,5 +1,6 @@
 "use server";
 
+import { MAX_ROOM_NIGHTS, roomDateProblem, validStayDate } from "@/lib/room-dates";
 import { refresh } from "next/cache";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
@@ -35,6 +36,7 @@ export type BillLineInput = {
   roomTypeId: string;
   description: string;
   checkIn: string;
+  customDates?: boolean;
   /** Nights for a room; days for any other item (1 when it is not per day). */
   nights: number;
   quantity: number;
@@ -75,7 +77,7 @@ function cleanDetails(input: BookingDetails | undefined): BookingDetails {
     out[key] = text(String(input?.[key] ?? ""), key === "hotelAddress" ? 500 : 200);
   }
   for (const key of ["checkIn", "checkOut", "payBy"] as const) {
-    if (out[key] && !isISODate(out[key])) throw new UserError("Pick valid dates in the booking details.");
+    if (out[key] && !(key === "payBy" ? isISODate(out[key]) : validStayDate(out[key]))) throw new UserError("Pick valid dates in the booking details.");
   }
   if (out.checkIn && out.checkOut && out.checkOut <= out.checkIn) {
     throw new UserError("Check-out must be after check-in.");
@@ -89,8 +91,8 @@ function cleanDetails(input: BookingDetails | undefined): BookingDetails {
 export async function checkAvailability(roomTypeId: string, checkIn: string, stayNights: number, draftId?: string) {
   return run(async (): Promise<StayAvailability> => {
     await requireUser();
-    if (!isUuid(roomTypeId) || !isISODate(checkIn) || !Number.isInteger(stayNights) || stayNights < 1 || stayNights > 365) {
-      throw new UserError("Pick a room, a check-in date and the number of nights.");
+    if (!isUuid(roomTypeId) || !validStayDate(checkIn) || !Number.isInteger(stayNights) || stayNights < 1 || stayNights > MAX_ROOM_NIGHTS) {
+      throw new UserError("Pick a room and valid check-in and check-out dates.");
     }
     return summariseStay(
       await nights(db, checkIn, addDays(checkIn, stayNights - 1), roomTypeId, await ownHolds(db, draftId)),
@@ -155,6 +157,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
       : [];
     const roomLabel = new Map(rooms.map((r) => [r.id, [r.name, r.hotel, r.city].filter(Boolean).join(", ")]));
 
+    const details = cleanDetails(input.details);
     const lines = input.lines.map((line, index) => {
       const quantity = Number(line.quantity);
       // Rounded to paise first, so the rate printed times the quantity is the amount printed.
@@ -172,10 +175,8 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         if (!label) {
           throw new UserError(line.manual ? `${where}: type the room and hotel.` : `${where}: pick a room.`);
         }
-        if (!isISODate(line.checkIn)) throw new UserError(`${where}: pick the check-in date.`);
-        if (!Number.isInteger(stayNights) || stayNights < 1 || stayNights > 365) {
-          throw new UserError(`${where}: nights must be a whole number, 1 or more.`);
-        }
+        const problem = roomDateProblem(details, { checkIn: line.checkIn, nights: stayNights });
+        if (problem) throw new UserError(`${where}: ${problem.message}`);
         if (!Number.isInteger(quantity) || quantity < 1) {
           throw new UserError(`${where}: rooms must be a whole number, 1 or more.`);
         }
@@ -240,7 +241,6 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
     const discountPercent = percentIn ? round2(percentIn) : null;
     const { subtotal, tax: taxTotal, discount, total } = billTotals(lines, layout, format.hasTaxLine, taxPercent, discountIn, discountPercent);
     if (total < 0) throw new UserError("The discount is more than the bill.");
-    const details = cleanDetails(input.details);
     const schedule = hasField(layout, "schedule") ? cleanSchedule(input.schedule) : [];
     if (finalise) {
       const scheduled = round2(schedule.reduce((sum, r) => sum + r.amount, 0));
@@ -308,7 +308,11 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         billDate: input.billDate,
         isSale: format.countsAsSale,
         // The bill keeps the client's details as typed for it.
-        data: { taxPercent, notes: text(input.notes), discount, discountPercent, discountFirst: true, details, billTo, showGstin: Boolean(input.showGstin), schedule },
+        data: {
+          taxPercent, notes: text(input.notes), discount, discountPercent, discountFirst: true, details, billTo, showGstin: Boolean(input.showGstin), schedule,
+          // Keep the choice on drafts even if a custom stay happens to match the booking.
+          customRoomPositions: finalise ? undefined : input.lines.flatMap((l, i) => l.kind === "room" && l.customDates ? [i] : []),
+        },
         subtotal: subtotal.toFixed(2),
         taxTotal: taxTotal.toFixed(2),
         total: total.toFixed(2),
