@@ -330,6 +330,8 @@ try {
   await ev(`document.getElementById("email").value = "owner@example.com"; document.getElementById("password").value = "owner-pass-12345"; document.querySelector("form").requestSubmit()`);
   await waitFor("location.pathname === '/'");
   record("signed in", (await ev("location.pathname")) === "/");
+  // The menu can draw a moment after the page address changes.
+  await waitFor("/Reports/.test(document.querySelector('aside nav')?.innerText ?? '')");
   const nav = await ev("document.querySelector('aside nav')?.innerText ?? ''");
   record("Payments and Reports are in the menu and no longer marked Later", /Payments/.test(nav) && /Reports/.test(nav) && !/Later/.test(nav));
 
@@ -514,6 +516,64 @@ try {
   record("dates with no payments say so plainly", await waitFor(`document.body.innerText.includes("No payments in these dates")`));
   await goto("/reports?from=not-a-date&to=junk&company=nonsense");
   record("a broken address falls back to this financial year instead of failing", (await waitFor("document.querySelector('[data-report=sales-month]')")) && near(money(await figure("Total billed")), sales.total));
+
+  // =====================================================================
+  section("Bills: one company at a time");
+  // Worked out from the data put in: Alpha Co's issued invoices, what came in on them, and what is still owed.
+  const alpha = BILLS.filter((b) => b.co === "A");
+  const alphaInvoices = alpha.filter(isSale);
+  const alphaBilled = sumOf(alphaInvoices.map((b) => ({ amount: b.total })));
+  const alphaIn = alphaInvoices.reduce((s, b) => s + Math.min(paidOn(b.key), b.total), 0);
+  const alphaOwed = alphaInvoices.reduce((s, b) => s + Math.max(b.total - paidOn(b.key), 0), 0);
+  await goto("/bills");
+  await ready("[data-company-picker]");
+  record("Bills has a company picker, with All companies first", (await ev("[...document.querySelectorAll('[data-company-picker] option')].map((o) => o.textContent).join('|')")).startsWith("All companies|"));
+  record("no totals while all companies show", !(await ev("Boolean(document.querySelector('[data-company-totals]'))")));
+  await setSelect("[data-company-picker]", ids.co.A);
+  await waitFor("document.querySelector('[data-company-totals]')");
+  const tableNumbers = await ev("[...document.querySelectorAll('table tbody tr')].map((tr) => tr.cells[0].innerText.trim().split(/\\s+/).pop())");
+  record("only Alpha Co's bills are listed", tableNumbers.length === alpha.length && tableNumbers.every((n) => n === "Draft" || n.startsWith("AC/")), tableNumbers.join(", "));
+  // The totals shown on this screen (a computer): the phone's copy is hidden.
+  const totalOf = (k) => ev(`[...document.querySelectorAll('[data-company-totals]')].find((e) => e.offsetParent)?.querySelector('[data-company-total=${k}]')?.innerText ?? ''`);
+  record("Billed is Alpha Co's issued invoices", near(money(await totalOf("billed")), alphaBilled), `${await totalOf("billed")} vs ${alphaBilled}`);
+  record("Received is what came in on them", near(money(await totalOf("received")), alphaIn), `${await totalOf("received")} vs ${alphaIn}`);
+  record("To collect is what is still owed", near(money(await totalOf("collect")), alphaOwed), `${await totalOf("collect")} vs ${alphaOwed}`);
+  await shot("bills-company-desktop");
+  // The same at phone size: the company chips and the totals two by two.
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(600);
+  record("on a phone, the totals show for the company picked", await waitFor("[...document.querySelectorAll('[data-company-totals]')].some((e) => e.offsetParent)"));
+  record("on a phone, one Filter button instead of rows of chips", await ev("Boolean(document.querySelector('[data-phone-filter]')?.offsetParent) && !document.querySelector('[data-phone-chips], [data-company-chips]')"));
+  record("the Filter button counts the company picked", (await ev("document.querySelector('[data-phone-filter]').innerText")).replace(/\s+/g, " ").trim() === "Filter 1");
+  await shot("bills-company-phone");
+  // The panel: what to show and which company.
+  await ev("document.querySelector('[data-phone-filter]').click()");
+  record("Filter opens a panel with Show and Company", await waitFor("(() => { const p = document.querySelector('[data-filter-sheet]'); return p && /Show/i.test(p.innerText) && /Company/i.test(p.innerText) && /Beta Co/.test(p.innerText); })()"));
+  const alphaOwing = alphaInvoices.filter((b) => b.total - paidOn(b.key) > 0.004).length;
+  await click("To collect", "document.querySelector('[data-filter-sheet]')");
+  record("its button says how many bills are left", await waitFor(`document.querySelector('[data-filter-done]')?.innerText.trim() === ${j(`Show ${alphaOwing} bills`)}`), await ev("document.querySelector('[data-filter-done]')?.innerText"));
+  await shot("bills-filter-sheet-phone");
+  await ev("history.back()");
+  record("Back closes the panel and stays on Bills", (await waitFor("!document.querySelector('[data-filter-sheet]')")) && (await ev("location.pathname")) === "/bills");
+  record("the picks show as tags under the search", await waitFor("(() => { const t = document.querySelector('[data-phone-picks]')?.innerText ?? ''; return /Alpha Co/.test(t) && /To collect/.test(t); })()"));
+  record("the list is Alpha Co's bills still to collect", (await ev("document.querySelectorAll('[data-phone-bills] li').length")) === alphaOwing);
+  await ev("[...document.querySelectorAll('[data-phone-picks] button')].find((b) => /To collect/.test(b.innerText)).click()");
+  record("✕ on a tag drops that pick", await waitFor("(() => { const t = document.querySelector('[data-phone-picks]')?.innerText ?? ''; return /Alpha Co/.test(t) && !/To collect/.test(t); })()"));
+  await send("Emulation.clearDeviceMetricsOverride");
+  await sleep(600);
+  record("the header says whose bills these are", (await ev("document.querySelector('h1')?.parentElement?.innerText ?? ''")).includes("Alpha Co"));
+  // The month ZIP is that company's only.
+  const zipMonth = day(-1).slice(0, 7);
+  await setSelect("[data-month-picker]", zipMonth);
+  await waitFor("document.querySelector('[data-download-month]')");
+  record("the month ZIP link is for Alpha Co only", (await ev("document.querySelector('[data-download-month]').getAttribute('href')")).includes(`company=${ids.co.A}`));
+  const zipRes = await ev(`fetch(document.querySelector('[data-download-month]').href).then(async (r) => ({ status: r.status, name: r.headers.get('content-disposition') ?? '', text: new TextDecoder('latin1').decode(await r.arrayBuffer()) }))`);
+  record("and it has no Beta Co bills, named for Alpha Co", zipRes.status === 200 && zipRes.name.includes("Alpha Co") && !zipRes.text.includes("BC-") && !zipRes.text.includes("BC/"), zipRes.name);
+  // Picked once, kept on this device.
+  await goto("/bills");
+  record("the company picked is remembered", await waitFor(`document.querySelector('[data-company-picker]')?.value === ${j(ids.co.A)} && document.querySelector('[data-company-totals]')`));
+  await setSelect("[data-company-picker]", "");
+  record("All companies brings every bill back", await waitFor(`document.querySelectorAll('table tbody tr').length === ${BILLS.length}`));
 } catch (error) {
   record(`script error: ${error.message}`, false);
   try {

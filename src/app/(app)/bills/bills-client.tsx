@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "@/components/link";
 import { CompanyChip, EmptyState, Input, PageHeader, StatusBadge, cx } from "@/components/ui";
 import { billState, docName } from "@/lib/bill-state";
 import { byDateHeading, fmtDate, fmtDateLong, inr } from "@/lib/format";
-import { DownloadSimple, MagnifyingGlass } from "@phosphor-icons/react";
+import { Check, DownloadSimple, FunnelSimple, MagnifyingGlass, X } from "@phosphor-icons/react";
+import { createPortal } from "react-dom";
+import { useBackCloses } from "@/components/back-closes";
 
 export type BillRow = {
   id: string;
@@ -32,6 +34,7 @@ export type BillRow = {
   team: string;
   /** A quotation's event name. */
   event: string;
+  companyId: string;
   company: string;
   initials: string;
   color: string;
@@ -112,6 +115,62 @@ const PHONE_TEST: Record<PhoneFilter, (r: BillRow) => boolean> = {
 };
 
 const shortName = (r: BillRow) => docName(r.layout, r.number, r.confirmed && r.status === "final");
+
+/** The company picked last on this device, kept until changed. */
+const COMPANY_KEY = "bills-company";
+
+/*
+  One company's figures for the bills in view: what it has invoiced, the money
+  in on its invoices and bookings, what is still owed, and its bookings.
+*/
+function companyTotals(rows: BillRow[]) {
+  const issued = rows.filter((r) => r.status === "final");
+  const invoices = issued.filter((r) => r.isSale);
+  const documents = issued.filter((r) => !r.isSale && !r.converted && !r.revised);
+  const owing = issued.filter((r) => stillDue(r) > 0.004);
+  return {
+    billed: invoices.reduce((sum, r) => sum + r.total, 0),
+    invoices: invoices.length,
+    // On an invoice, what it has been paid; on a booking not yet invoiced, the money taken on it.
+    received: invoices.reduce((sum, r) => sum + Math.min(r.paid, r.total), 0) + documents.reduce((sum, r) => sum + r.received, 0),
+    toCollect: owing.reduce((sum, r) => sum + stillDue(r), 0),
+    owing: owing.length,
+    confirmed: documents.filter((r) => r.confirmed).length,
+    waiting: documents.filter((r) => !r.confirmed && r.layout === "quotation").length,
+  };
+}
+
+function CompanyTotals({ rows, className }: { rows: BillRow[]; className?: string }) {
+  const t = companyTotals(rows);
+  const tile = "rounded-[12px] border border-line bg-surface px-3 py-2.5";
+  const small = "block text-ui text-fg-3";
+  const big = "block text-[17px] font-semibold tabular-nums";
+  const note = "block text-ui text-fg-3 max-md:hidden";
+  return (
+    <div data-company-totals className={cx("grid gap-2 px-4 pb-3 md:grid-cols-4 md:gap-3 md:px-6", className)}>
+      <div className={tile}>
+        <span className={small}>Billed</span>
+        <span data-company-total="billed" className={cx(big, "text-fg")}>{inr(t.billed)}</span>
+        <span className={note}>{t.invoices === 1 ? "1 invoice issued" : `${t.invoices} invoices issued`}</span>
+      </div>
+      <div className={tile}>
+        <span className={small}>Received</span>
+        <span data-company-total="received" className={cx(big, "text-ok")}>{inr(t.received)}</span>
+        <span className={note}>on invoices and bookings</span>
+      </div>
+      <div className={tile}>
+        <span className={small}>To collect</span>
+        <span data-company-total="collect" className={cx(big, t.toCollect > 0.004 ? "text-warn" : "text-fg")}>{inr(t.toCollect)}</span>
+        <span className={note}>{t.owing === 1 ? "1 bill or booking" : `${t.owing} bills and bookings`}</span>
+      </div>
+      <div className={tile}>
+        <span className={small}>Bookings</span>
+        <span data-company-total="bookings" className={cx(big, "text-fg")}>{t.confirmed} confirmed</span>
+        <span className={note}>{t.waiting === 1 ? "1 quotation waiting" : `${t.waiting} quotations waiting`}</span>
+      </div>
+    </div>
+  );
+}
 
 /** "10,000 received" on a bill part paid, or on a booking with an advance on it. */
 const receivedNote = (r: BillRow) => {
@@ -200,12 +259,37 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   // Phone: its own chips, and a company chip once there is more than one company.
   const [phoneFilter, setPhoneFilter] = useState<PhoneFilter>("all");
-  const [phoneCompany, setPhoneCompany] = useState("");
+  // The company picked (its id), or "" for all of them: the same on a computer and a phone.
+  const [company, setCompanyState] = useState("");
   const [month, setMonth] = useState("");
   const [query, setQuery] = useState("");
+  // The companies these bills are from; with two or more, there is a company picker.
+  const companies = [...new Map(rows.map((r) => [r.companyId, { id: r.companyId, name: r.company, initials: r.initials, color: r.color }])).values()];
+  const twoCompanies = companies.length > 1;
+  const picked = twoCompanies ? companies.find((c) => c.id === company) ?? null : null;
+  function setCompany(id: string) {
+    setCompanyState(id);
+    try {
+      if (id) localStorage.setItem(COMPANY_KEY, id);
+      else localStorage.removeItem(COMPANY_KEY);
+    } catch {
+      // Storage can be off in private windows: the pick then lasts until the page is left.
+    }
+  }
+  // The company picked last time on this device. Read after the page shows, so it matches the server's first draw.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(COMPANY_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after the first draw
+      if (saved) setCompanyState(saved);
+    } catch {
+      // Storage can be off in private windows.
+    }
+  }, []);
+  const ofCompany = picked ? rows.filter((r) => r.companyId === picked.id) : rows;
   // The months that have bills, newest first.
-  const months = [...new Set(rows.map((r) => r.billDate.slice(0, 7)))].sort().reverse();
-  const inView = rows.filter((r) => (filter === "all" || r.status === filter) && (!month || r.billDate.startsWith(month)));
+  const months = [...new Set(ofCompany.map((r) => r.billDate.slice(0, 7)))].sort().reverse();
+  const inView = ofCompany.filter((r) => (filter === "all" || r.status === filter) && (!month || r.billDate.startsWith(month)));
   // What a search looks through: the number, the client, the team and the event.
   const searchable = useMemo(() => new Map(rows.map((r) => [r.id, ` ${words([r.number ?? "", r.client, r.team, r.event].join(" "))} `])), [rows]);
   const asked = words(query);
@@ -213,28 +297,30 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
   const visible = asked ? inView.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : inView;
   // Drafts have no number yet, so they never go in a download. The ZIP is the whole month, whatever is searched.
   const downloadable = inView.filter((r) => r.status !== "draft").length;
-  // Phone: the companies these bills are from; with two or more, each row is tagged and there are company chips.
-  const companies = [...new Map(rows.map((r) => [r.company, { name: r.company, initials: r.initials, color: r.color }])).values()];
-  const twoCompanies = companies.length > 1;
-  const phoneRows = (asked ? rows.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : rows)
-    .filter(PHONE_TEST[phoneFilter])
-    .filter((r) => !phoneCompany || r.company === phoneCompany);
+  // Phone: its own chips, within the company picked.
+  const phoneInView = ofCompany.filter(PHONE_TEST[phoneFilter]);
+  const phoneRows = asked ? phoneInView.filter((r) => asked.split(" ").every((w) => searchable.get(r.id)?.includes(w))) : phoneInView;
   const phoneGroups = byDateHeading(phoneRows, (r) => r.billDate, today);
-  const chip = (on: boolean) =>
-    cx(
-      "inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-body font-medium",
-      on ? "border-ink bg-ink text-on-ink" : "border-line bg-surface text-fg-2",
-    );
+  // Phone: the Filter panel, and how many things are picked in it.
+  const [sheet, setSheet] = useState(false);
+  // Back on a phone closes the panel instead of leaving Bills.
+  useBackCloses(sheet, () => setSheet(false));
+  const picks = (picked ? 1 : 0) + (phoneFilter !== "all" ? 1 : 0);
+  const tag = "inline-flex h-8 items-center gap-1.5 rounded-full bg-sunken pr-2 pl-3 text-ui font-medium text-fg-2";
+  const sheetGroup = "mt-3 mb-0.5 text-ui font-semibold uppercase tracking-[0.06em] text-fg-3";
+  const sheetOption = (on: boolean) =>
+    cx("flex h-12 w-full items-center gap-2.5 text-left text-[15px]", on ? "font-semibold text-fg" : "text-fg-2");
   const downloadHref =
     month && filter !== "draft"
-      ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : ""}`
+      ? `/api/bills/month?month=${month}${filter === "final" || filter === "cancelled" ? `&status=${filter}` : ""}${picked ? `&company=${picked.id}` : ""}`
       : null;
+  const shown = picked ? ofCompany.length : rows.length;
 
   return (
     <>
       <PageHeader
         title="Bills"
-        description={rows.length === 1 ? "1 bill" : `${rows.length} bills`}
+        description={`${shown === 1 ? "1 bill" : `${shown} bills`}${picked ? ` · ${picked.name}` : ""}`}
         actions={
           // On a phone the + in the bottom bar does this.
           <Link href="/bill-generator" className={cx(newBillLink, "max-md:hidden")}>
@@ -257,45 +343,161 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6">
-            <div className="relative w-full sm:w-72">
-              <MagnifyingGlass size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-3" />
-              <Input
-                type="search"
-                data-bill-search
-                aria-label="Search bills"
-                placeholder="Bill number, client or team"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="pl-8"
-              />
-            </div>
-            {/* On a phone the status and the month are one row of chips that slides sideways. */}
-            {/* Phone: its own chips. */}
-            <div data-phone-chips className="-mx-4 flex w-screen gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:hidden">
-              {PHONE_FILTERS.map((f) => (
-                <button key={f} type="button" aria-pressed={phoneFilter === f} onClick={() => setPhoneFilter(f)} className={chip(phoneFilter === f)}>
-                  {PHONE_LABEL[f]}
-                </button>
-              ))}
-            </div>
+            {/* Computer: the company first; everything below is then that company's. */}
             {twoCompanies ? (
-              <div data-company-chips className="-mx-4 -mt-1 flex w-screen gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:hidden">
-                <button type="button" aria-pressed={!phoneCompany} onClick={() => setPhoneCompany("")} className={cx(chip(!phoneCompany), "h-9 text-ui")}>
-                  All companies
-                </button>
-                {companies.map((c) => (
-                  <button key={c.name} type="button" aria-pressed={phoneCompany === c.name} onClick={() => setPhoneCompany(c.name)} className={cx(chip(phoneCompany === c.name), "h-9 text-ui")}>
-                    <span aria-hidden className="size-2 rounded-full" style={{ backgroundColor: c.color }} />
-                    {c.name}
+              <label className="relative flex items-center max-md:hidden">
+                <span className="sr-only">Company</span>
+                {picked ? (
+                  <span aria-hidden className="pointer-events-none absolute left-2.5 size-2 rounded-full" style={{ backgroundColor: picked.color }} />
+                ) : null}
+                <select
+                  data-company-picker
+                  value={picked?.id ?? ""}
+                  onChange={(e) => setCompany(e.target.value)}
+                  className={cx(
+                    "h-11 rounded-md border bg-surface pr-2.5 text-body text-fg md:h-9",
+                    picked ? "border-accent pl-6 font-semibold" : "border-line pl-2.5",
+                  )}
+                >
+                  <option value="">All companies</option>
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <div className="flex w-full gap-2 md:w-72">
+              <div className="relative min-w-0 flex-1">
+                <MagnifyingGlass size={16} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-3" />
+                <Input
+                  type="search"
+                  data-bill-search
+                  aria-label="Search bills"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="pl-8"
+                />
+                {/* The hint: short on a phone, where the Filter button sits beside it. */}
+                {query ? null : (
+                  <span aria-hidden className="pointer-events-none absolute left-8 top-1/2 -translate-y-1/2 truncate text-body text-fg-3">
+                    <span className="md:hidden">Search bills</span>
+                    <span className="max-md:hidden">Bill number, client or team</span>
+                  </span>
+                )}
+              </div>
+              {/* Phone: one Filter button for what to show and which company. */}
+              <button
+                type="button"
+                data-phone-filter
+                onClick={() => setSheet(true)}
+                className={cx(
+                  "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md border px-3 text-body font-semibold md:hidden",
+                  picks ? "border-ink bg-ink text-on-ink" : "border-line bg-surface text-fg",
+                )}
+              >
+                <FunnelSimple size={18} />
+                Filter
+                {picks ? <span className="rounded-full bg-surface px-1.5 text-[11.5px] leading-[18px] text-fg">{picks}</span> : null}
+              </button>
+            </div>
+            {/* Phone: what is picked, each with an ✕ to drop it. */}
+            {picks ? (
+              <div data-phone-picks className="flex w-full flex-wrap gap-1.5 md:hidden">
+                {picked ? (
+                  <button type="button" onClick={() => setCompany("")} aria-label={`Show all companies, not only ${picked.name}`} className={tag}>
+                    <span aria-hidden className="size-2 rounded-full" style={{ backgroundColor: picked.color }} />
+                    {picked.name}
+                    <X size={13} />
                   </button>
-                ))}
+                ) : null}
+                {phoneFilter !== "all" ? (
+                  <button type="button" onClick={() => setPhoneFilter("all")} aria-label={`Stop showing only ${PHONE_LABEL[phoneFilter]}`} className={tag}>
+                    {PHONE_LABEL[phoneFilter]}
+                    <X size={13} />
+                  </button>
+                ) : null}
               </div>
             ) : null}
+            {sheet
+              ? createPortal(
+                  <div className="fixed inset-0 z-[70] flex items-end bg-[rgb(0_0_0/0.45)] md:hidden" onClick={() => setSheet(false)}>
+                    <div
+                      data-filter-sheet
+                      role="dialog"
+                      aria-label="Filter"
+                      onClick={(e) => e.stopPropagation()}
+                      className="max-h-[90dvh] w-full overflow-y-auto rounded-t-[18px] bg-surface px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
+                    >
+                      <div aria-hidden className="mx-auto mb-2 h-1 w-10 rounded-full bg-line" />
+                      <div className="flex items-center justify-between">
+                        <p className="text-[17px] font-semibold text-fg">Filter</p>
+                        {picks ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPhoneFilter("all");
+                              setCompany("");
+                            }}
+                            className="h-11 px-1 text-body font-semibold text-accent"
+                          >
+                            Clear
+                          </button>
+                        ) : null}
+                      </div>
+                      <p className={sheetGroup}>Show</p>
+                      <ul className="divide-y divide-line">
+                        {PHONE_FILTERS.map((f) => (
+                          <li key={f}>
+                            <button type="button" aria-pressed={phoneFilter === f} onClick={() => setPhoneFilter(f)} className={sheetOption(phoneFilter === f)}>
+                              {PHONE_LABEL[f]}
+                              {phoneFilter === f ? <Check size={18} className="ml-auto text-accent" /> : null}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      {twoCompanies ? (
+                        <>
+                          <p className={sheetGroup}>Company</p>
+                          <ul className="divide-y divide-line">
+                            <li>
+                              <button type="button" aria-pressed={!picked} onClick={() => setCompany("")} className={sheetOption(!picked)}>
+                                All companies
+                                {!picked ? <Check size={18} className="ml-auto text-accent" /> : null}
+                              </button>
+                            </li>
+                            {companies.map((c) => (
+                              <li key={c.id}>
+                                <button type="button" aria-pressed={picked?.id === c.id} onClick={() => setCompany(c.id)} className={sheetOption(picked?.id === c.id)}>
+                                  <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
+                                  <span className="truncate">{c.name}</span>
+                                  {picked?.id === c.id ? <Check size={18} className="ml-auto shrink-0 text-accent" /> : null}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : null}
+                      <button
+                        type="button"
+                        data-filter-done
+                        onClick={() => setSheet(false)}
+                        className="mt-4 h-12 w-full rounded-[12px] bg-ink text-[15px] font-semibold text-on-ink"
+                      >
+                        {phoneRows.length === 1 ? "Show 1 bill" : `Show ${phoneRows.length} bills`}
+                      </button>
+                    </div>
+                  </div>,
+                  document.body,
+                )
+              : null}
             <div data-filter-chips className="contents max-md:hidden">
             {/* Month: shows that month's bills, and lets them all be downloaded at once. */}
             <label className="relative flex items-center gap-2 text-ui text-fg-2 max-md:order-last max-md:shrink-0">
               <span className="sr-only">Month</span>
               <select
+                data-month-picker
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
                 className="h-11 rounded-md border border-line bg-surface px-2.5 text-body text-fg max-md:h-10 max-md:rounded-full max-md:px-3.5 md:h-9"
@@ -341,6 +543,14 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
               </p>
             )}
           </div>
+
+          {/* A company picked: its figures, for the month and status picked (on a phone, its chips). */}
+          {picked ? (
+            <>
+              <CompanyTotals rows={inView} className="max-md:hidden" />
+              <CompanyTotals rows={phoneInView} className="grid-cols-2 md:hidden" />
+            </>
+          ) : null}
 
           {visible.length === 0 ? (
             asked ? (
@@ -428,7 +638,7 @@ export function BillsClient({ rows, today }: { rows: BillRow[]; today: string })
                                     <span className="truncate">
                                       {shortName(r)} · {fmtDate(r.billDate)}
                                     </span>
-                                    {twoCompanies ? (
+                                    {twoCompanies && !picked ? (
                                       <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sunken px-1.5 text-[11.5px] font-semibold tracking-[0.03em] text-fg-2">
                                         <span aria-hidden className="size-1.5 rounded-full" style={{ backgroundColor: r.color }} />
                                         {r.initials}

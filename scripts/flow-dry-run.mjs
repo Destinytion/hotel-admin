@@ -406,7 +406,7 @@ try {
   await me.goto("/bills");
   record("each issued row has a PDF download", await me.waitFor("document.querySelectorAll('a[title=\"Download PDF\"]').length >= 5"));
   const month = today.slice(0, 7);
-  await me.setValue("select", month);
+  await me.setValue("[data-month-picker]", month);
   record("month filter shows the ZIP button", await me.waitFor("document.querySelector('[data-download-month]')"));
   const zip = await me.fetchFile(`/api/bills/month?month=${month}`);
   record("month ZIP downloads", zip.status === 200 && zip.bytes.subarray(0, 2).toString() === "PK", `${Math.round(zip.bytes.length / 1024)} KB`);

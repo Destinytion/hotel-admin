@@ -2,6 +2,7 @@ import { billFileName } from "@/lib/bill-filename";
 import { Zip, ZipPassThrough } from "fflate";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { isUuid } from "@/lib/result";
 import { auth } from "@/lib/auth";
 import { loadBillDoc } from "@/server/bill-doc";
 import { renderBillPdf } from "@/server/bill-pdf";
@@ -12,7 +13,8 @@ import { companyPictures, type CompanyPictures } from "@/server/doc-assets";
   /api/bills/month?month=2026-11. Issued and cancelled documents of every
   format, in a folder per format (GST Bill, Non-GST Bill, Proforma Invoice,
   Quotation); drafts have no number and are left out. &status=final or
-  &status=cancelled keeps only those. Signed-in people only.
+  &status=cancelled keeps only those; &company=<id> keeps one company's.
+  Signed-in people only.
 
   The ZIP is streamed out as each PDF is made: the host refuses a reply over
   4.5 MB unless it is streamed, and one PDF at a time keeps memory low.
@@ -33,14 +35,18 @@ export async function GET(request: Request) {
   const status = url.searchParams.get("status");
   const statuses = status === "final" ? ["final"] : status === "cancelled" ? ["cancelled"] : ["final", "cancelled"];
   const first = `${month}-01`;
+  const company = url.searchParams.get("company");
+  if (company && !isUuid(company)) return new Response("No such company.", { status: 400 });
 
-  const rows = await db.execute<{ id: string; format: string }>(sql`
-    select b.id, f.name as format
+  const rows = await db.execute<{ id: string; format: string; company: string }>(sql`
+    select b.id, f.name as format, co.name as company
     from bills b
     join formats f on f.id = b.format_id
+    join companies co on co.id = b.company_id
     where b.bill_date >= ${first}::date
       and b.bill_date < (${first}::date + interval '1 month')
       and b.status in (${sql.join(statuses.map((s) => sql`${s}`), sql`, `)})
+      ${company ? sql`and b.company_id = ${company}` : sql``}
     order by f.name, b.bill_date, b.number
   `);
   if (!rows.rows.length) return new Response("No bills in this month.", { status: 404 });
@@ -79,10 +85,12 @@ export async function GET(request: Request) {
   });
 
   const [year, mm] = month.split("-");
+  // One company's ZIP carries its name: "Bills December 2026 - AN Tours.zip".
+  const who = company ? ` - ${rows.rows[0].company.replace(/[\\/:*?"<>|]+/g, "-")}` : "";
   return new Response(stream, {
     headers: {
       "Content-Type": "application/zip",
-      "Content-Disposition": `attachment; filename="Bills ${MONTHS[Number(mm) - 1]} ${year}.zip"`,
+      "Content-Disposition": `attachment; filename="Bills ${MONTHS[Number(mm) - 1]} ${year}${who}.zip"`,
       "Cache-Control": "private, no-store",
     },
   });
