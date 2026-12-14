@@ -176,7 +176,7 @@ export function BillPayments({
       {/* Only while something is still due: on a fully paid bill there is nothing to use them on. */}
       {canApply && advances.length && outstanding > 0.004 ? (
         <section data-advances className="mt-4 rounded-lg border border-line p-3">
-          <h3 className="text-ui font-semibold text-fg">Advances from this client</h3>
+          <h3 className="text-ui font-semibold text-fg">Credit from this client</h3>
           <p className="text-ui text-fg-3">
             Use all or part of one on this bill. Whatever is not used stays as credit for a later bill.
           </p>

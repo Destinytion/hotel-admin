@@ -50,6 +50,60 @@ export const holdsRooms = (b: SQL) => sql`(
   )
 )`;
 
+/*
+  A booking is one chain of documents: a quotation, the version that revised
+  it, the proforma made from it, then the bill. Money is taken on whichever
+  document is current at the time, so what a booking has received is counted
+  across the whole chain, never per document. The three below are that rule,
+  for a bills row aliased `b`.
+*/
+
+/** `b` and the documents it was made from. */
+const upFrom = (b: SQL) => sql`with recursive up(id, source_bill_id, depth) as (
+  select x.id, x.source_bill_id, 1 from bills x where x.id = ${b}.id
+  union all
+  select px.id, px.source_bill_id, up.depth + 1 from bills px join up on px.id = up.source_bill_id where up.depth < 6
+)`;
+
+/** Whether money has been taken on `b`'s booking: on `b`, or on a document it was made from. */
+export const bookingConfirmed = (b: SQL) => sql`exists (
+  ${upFrom(b)}
+  select 1 from up join payments q on q.for_bill_id = up.id and q.status = 'active'
+)`;
+
+/** What `b`'s booking has received and not yet put on a bill. */
+export const bookingReceived = (b: SQL) => sql`coalesce((
+  ${upFrom(b)}
+  select sum(q.amount - coalesce((select sum(u.amount) from advance_uses u where u.advance_id = q.id), 0))
+  from up join payments q on q.for_bill_id = up.id and q.status = 'active'
+), 0)`;
+
+/** Whether a newer document has taken `b`'s place: a revision, the proforma or the bill made from it. */
+export const superseded = (b: SQL) => sql`exists (
+  with recursive down(id, status, depth) as (
+    select ch.id, ch.status, 1 from bills ch where ch.source_bill_id = ${b}.id
+    union all
+    select ch.id, ch.status, down.depth + 1 from bills ch join down on ch.source_bill_id = down.id where down.depth < 6
+  )
+  select 1 from down where status = 'final'
+)`;
+
+/*
+  Whether payment `p` (a payments row) is still kept for its booking. Money
+  taken on a quotation or proforma is that booking's: it goes on the booking's
+  own bill when that is issued, and cannot pay another bill meanwhile. Once the
+  booking is billed, or declined, whatever is left of it is the client's credit.
+*/
+export const keptForBooking = (p: SQL) => sql`(${p}.for_bill_id is not null and exists (
+  with recursive down(id, status, is_sale, depth) as (
+    select d.id, d.status, d.is_sale, 0 from bills d where d.id = ${p}.for_bill_id
+    union all
+    select ch.id, ch.status, ch.is_sale, down.depth + 1 from bills ch join down on ch.source_bill_id = down.id where down.depth < 6
+  )
+  select 1 from down
+  having bool_or(status = 'final' and not is_sale) and not bool_or(status = 'final' and is_sale)
+))`;
+
 /** Whether an invoice has been issued from document `b`: directly, or from the proforma made from it. */
 export const invoicedFrom = (b: SQL) => sql`exists (
   with recursive down(id, depth) as (

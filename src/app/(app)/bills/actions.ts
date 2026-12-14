@@ -8,7 +8,7 @@ import { inr, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity } from "@/server/activity";
 import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
-import { assertBookingFits, documentReceived } from "@/server/bookings";
+import { assertBookingFits, bookingPayments, documentReceived, successorOf } from "@/server/bookings";
 import { checkPaidOn } from "@/server/paid-on";
 import { quotationNote } from "@/lib/doc-styles";
 import { asLayout, readSchedule, type Layout, type ScheduleRow } from "@/lib/bill-document";
@@ -69,11 +69,9 @@ export async function recordPayment(input: {
       }
       const onDocument = !bill.isSale;
       if (onDocument) {
-        // Converted already: money now goes on the invoice made from it.
-        const [made] = await tx
-          .select({ number: schema.bills.number })
-          .from(schema.bills)
-          .where(and(eq(schema.bills.sourceBillId, bill.id), eq(schema.bills.isSale, true), eq(schema.bills.status, "final")));
+        // A newer document has taken its place (the proforma or the bill made from it):
+        // money now goes on that one, so one booking's payments are never split or taken twice.
+        const made = await successorOf(tx, bill.id);
         if (made) throw new UserError(`This was converted to ${made.number}. Record the payment there.`);
         // This payment confirms the booking, which then holds its rooms: they must still be free.
         try {
@@ -146,11 +144,7 @@ export async function recordPayment(input: {
       // On a quotation or proforma: which confirmation this payment makes (by date, so a late entry for an earlier date takes its place), and what was in by then.
       let confirmation: { no: number; received: number } | null = null;
       if (onDocument) {
-        const taken = await tx
-          .select({ id: schema.payments.id, amount: schema.payments.amount })
-          .from(schema.payments)
-          .where(and(eq(schema.payments.forBillId, bill.id), eq(schema.payments.status, "active")))
-          .orderBy(asc(schema.payments.paidOn), asc(schema.payments.createdAt));
+        const taken = await bookingPayments(tx, bill.id);
         const at = taken.findIndex((p) => p.id === payment.id);
         confirmation = { no: at + 1, received: round2(taken.slice(0, at + 1).reduce((sum, p) => sum + Number(p.amount), 0)) };
       }
@@ -317,6 +311,16 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
     toLayout = asLayout(sale.layout);
   }
 
+  // One booking has one next document. Asked for again once it exists, the answer is where it is.
+  if (bill.status !== "draft" && (revise || formatId !== bill.formatId)) {
+    const next = await successorOf(db, bill.id);
+    if (next) {
+      throw new UserError(
+        next.isSale ? `${bill.number} is already billed as ${next.number}.` : `${bill.number} was already made into ${next.number}. Continue from that one.`,
+      );
+    }
+  }
+
   /*
     What changes with the format. A quotation's letter and a proforma's
     payment note belong to that document, so the new one starts with its own
@@ -326,18 +330,27 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
   const fromLayout = asLayout(fromFormat?.layout);
   const old = (bill.data ?? {}) as Record<string, unknown>;
   // Which document a revision replaces is its own; a copy never carries it on.
-  const { revises: _revises, revisedBy: _revisedBy, replaces: _replaces, replacedBy: _replacedBy, ...kept } = old;
+  const { revises: _revises, revisedBy: _revisedBy, replaces: _replaces, replacedBy: _replacedBy, remakes: _remakes, ...kept } = old;
   void _revises;
   void _revisedBy;
   void _replaces;
   void _replacedBy;
+  void _remakes;
   // An issued bill made again in another bill format (Non-GST to GST, say) is
   // the same booking billed differently: issuing the new one cancels this one.
   const replacing = !revise && bill.isSale && bill.status === "final" && isSale && formatId !== bill.formatId;
   // A plain copy (the same format again, for another booking) starts fresh: it is
   // not "made from" this one, so it never takes over its payments or its rooms.
   const plainCopy = !revise && formatId === bill.formatId;
-  const data: Record<string, unknown> = { ...kept, ...(revise ? { revises: bill.id } : {}), ...(replacing ? { replaces: bill.id } : {}) };
+  // A cancelled bill made again (to correct it, say) is the same booking: the
+  // payments left on the cancelled one are used on the new one when it is issued.
+  const remaking = plainCopy && bill.isSale && bill.status === "cancelled";
+  const data: Record<string, unknown> = {
+    ...kept,
+    ...(revise ? { revises: bill.id } : {}),
+    ...(replacing ? { replaces: bill.id } : {}),
+    ...(remaking ? { remakes: bill.id } : {}),
+  };
   if (toLayout !== fromLayout) {
     const notes = typeof old.notes === "string" ? old.notes.trim() : "";
     if (!notes || fromLayout === "proforma" || fromLayout === "quotation") data.notes = starterNote(toLayout, company?.docStyle ?? "classic");

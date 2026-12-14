@@ -2,7 +2,7 @@
 
 import { MAX_ROOM_NIGHTS, roomDateProblem, validStayDate } from "@/lib/room-dates";
 import { refresh } from "next/cache";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { addDays, fiscalYear, inr, isISODate, round2, todayISO } from "@/lib/format";
@@ -23,6 +23,7 @@ import {
   gstinOptional,
   guessClientType,
   hasField,
+  readSchedule,
   validPhone,
   type BookingDetails,
   type DocClient,
@@ -324,6 +325,8 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
       let revises: string | null = null;
       // The bill this one replaces, if it was started with "Make ... from this" on an issued bill.
       let replaces: string | null = null;
+      // The cancelled bill this one is made again from: the payments left on that one are used here.
+      let remakes: string | null = null;
       if (billId) {
         const [existing] = await tx
           .select({
@@ -344,14 +347,15 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         }
         // Only saves if nobody else has saved since this draft was opened.
         if (existing.version !== Number(input.version)) throw await conflict(tx, "draft", existing);
-        const was = (existing.data ?? {}) as { revises?: unknown; replaces?: unknown };
+        const was = (existing.data ?? {}) as { revises?: unknown; replaces?: unknown; remakes?: unknown };
         revises = typeof was.revises === "string" && isUuid(was.revises) ? was.revises : null;
         replaces = typeof was.replaces === "string" && isUuid(was.replaces) ? was.replaces : null;
+        remakes = typeof was.remakes === "string" && isUuid(was.remakes) ? was.remakes : null;
         await tx
           .update(schema.bills)
           .set({
             ...header,
-            data: { ...header.data, ...(revises ? { revises } : {}), ...(replaces ? { replaces } : {}) },
+            data: { ...header.data, ...(revises ? { revises } : {}), ...(replaces ? { replaces } : {}), ...(remakes ? { remakes } : {}) },
             version: existing.version + 1,
             updatedBy: user.id,
           })
@@ -402,6 +406,29 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
             sourceBillId = old.sourceBillId;
             await tx.update(schema.bills).set({ sourceBillId }).where(eq(schema.bills.id, billId));
             replaced = { id: old.id, number: old.number };
+          }
+        }
+
+        // 0b. One booking has one next document: a quotation is revised once, made into
+        //     one proforma, billed once. A second one would count the booking twice.
+        //     (The bill replaced just above is cancelled by now, so it does not count.)
+        if (sourceBillId) {
+          const [source] = await tx
+            .select({ number: schema.bills.number })
+            .from(schema.bills)
+            .where(eq(schema.bills.id, sourceBillId))
+            .for("update");
+          const [other] = await tx
+            .select({ number: schema.bills.number, isSale: schema.bills.isSale })
+            .from(schema.bills)
+            .where(and(eq(schema.bills.sourceBillId, sourceBillId), eq(schema.bills.status, "final"), ne(schema.bills.id, billId)))
+            .limit(1);
+          if (other) {
+            throw new UserError(
+              other.isSale
+                ? `${source?.number ?? "This booking"} is already billed as ${other.number}. Cancel that bill first if it is wrong.`
+                : `${source?.number ?? "This booking"} was already made into ${other.number}. Continue from that one.`,
+            );
           }
         }
 
@@ -456,9 +483,49 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
               },
               client: billTo,
               format: { title: format.title, hasTaxLine: format.hasTaxLine, layout },
+              // Its notes carry the standard check-in and check-out times (documents issued before this do not).
+              stayTimes: true,
             },
           })
           .where(eq(schema.bills.id, billId));
+
+        // 4a. Payments made on the bill this one replaces move here, oldest first. One
+        //     that is more than this bill owes stays on the old bill; the part that
+        //     fits is used here, and the rest is the client's credit.
+        if (replaced) {
+          const moving = await tx
+            .select()
+            .from(schema.payments)
+            .where(and(eq(schema.payments.billId, replaced.id), eq(schema.payments.status, "active")))
+            .orderBy(schema.payments.paidOn, schema.payments.createdAt)
+            .for("update");
+          let moved = 0;
+          for (const payment of moving) {
+            const outstanding = await billOutstanding(tx, { id: billId, total: total.toFixed(2) });
+            if (outstanding <= 0.004) break;
+            if (Number(payment.amount) <= outstanding + 0.004) {
+              await tx.update(schema.payments).set({ billId, clientId: client.id }).where(eq(schema.payments.id, payment.id));
+              moved = round2(moved + Number(payment.amount));
+              continue;
+            }
+            const part = round2(Math.min(await advanceLeft(tx, payment), outstanding));
+            if (part <= 0.004) continue;
+            await tx.insert(schema.advanceUses).values({ advanceId: payment.id, billId, amount: part.toFixed(2), usedOn: todayISO(), createdBy: user.id });
+            if (payment.clientId !== client.id) await tx.update(schema.payments).set({ clientId: client.id }).where(eq(schema.payments.id, payment.id));
+            moved = round2(moved + part);
+          }
+          await tx
+            .update(schema.bills)
+            .set({ data: sql`${schema.bills.data} || ${JSON.stringify({ replacedBy: number })}::jsonb` })
+            .where(eq(schema.bills.id, replaced.id));
+          await logActivity(tx, {
+            userId: user.id,
+            action: "replaced",
+            entity: "bill",
+            entityId: replaced.id,
+            summary: `${replaced.number} with ${number}` + (moved > 0 ? `, moving ${inr(moved)} of payments to it` : ""),
+          });
+        }
 
         // 4. An invoice made from a quotation or proforma takes over the payments received on it.
         if (format.countsAsSale) {
@@ -481,40 +548,14 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
             tx,
             { id: billId, number, total: total.toFixed(2), companyId: company.id, clientId: client.id, sourceBillId },
             user.id,
+            // A bill made again from a cancelled one takes the payments left on that one.
+            remakes ? [remakes] : [],
           );
-        }
-
-        // 4b. Payments made on the bill this one replaces move here, oldest first, as far
-        //     as they fit. Anything over stays on the old bill as the client's credit.
-        if (replaced) {
-          const moving = await tx
-            .select()
-            .from(schema.payments)
-            .where(and(eq(schema.payments.billId, replaced.id), eq(schema.payments.status, "active")))
-            .orderBy(schema.payments.paidOn, schema.payments.createdAt)
-            .for("update");
-          let moved = 0;
-          for (const payment of moving) {
-            const outstanding = await billOutstanding(tx, { id: billId, total: total.toFixed(2) });
-            if (Number(payment.amount) > outstanding + 0.004) continue;
-            await tx.update(schema.payments).set({ billId }).where(eq(schema.payments.id, payment.id));
-            moved = round2(moved + Number(payment.amount));
-          }
-          await tx
-            .update(schema.bills)
-            .set({ data: sql`${schema.bills.data} || ${JSON.stringify({ replacedBy: number })}::jsonb` })
-            .where(eq(schema.bills.id, replaced.id));
-          await logActivity(tx, {
-            userId: user.id,
-            action: "replaced",
-            entity: "bill",
-            entityId: replaced.id,
-            summary: `${replaced.number} with ${number}` + (moved > 0 ? `, moving ${inr(moved)} of payments to it` : ""),
-          });
         }
 
         // 5. A revision replaces the quotation or proforma it was made from: that one is marked "Revised".
         if (revises) {
+          const [before] = await tx.select({ data: schema.bills.data }).from(schema.bills).where(eq(schema.bills.id, revises));
           const revised = await tx
             .update(schema.bills)
             .set({
@@ -526,6 +567,16 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
             .where(and(eq(schema.bills.id, revises), eq(schema.bills.status, "final"), eq(schema.bills.isSale, false)))
             .returning({ number: schema.bills.number });
           if (revised.length) {
+            // The payments made so far carry over by themselves (a booking's money is counted
+            // across its versions). The payment plan agreed on the old version carries over
+            // too when it still adds up to the new total; otherwise a new one is agreed.
+            const plan = readSchedule(before?.data).filter((r) => r.amount > 0);
+            if (!schedule.length && plan.length && Math.abs(round2(plan.reduce((sum, r) => sum + r.amount, 0)) - total) <= 0.004) {
+              await tx
+                .update(schema.bills)
+                .set({ data: sql`${schema.bills.data} || ${JSON.stringify({ schedule: readSchedule(before?.data) })}::jsonb` })
+                .where(eq(schema.bills.id, billId));
+            }
             await logActivity(tx, {
               userId: user.id,
               action: "replaced",

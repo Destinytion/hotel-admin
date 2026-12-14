@@ -8,7 +8,7 @@ import { inr, isISODate, toISODate } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { GSTIN_HELP, cleanRegistration, validPhone } from "@/lib/bill-document";
 import { conflict, logActivity, userName } from "@/server/activity";
-import { invoicedFrom } from "@/server/availability";
+import { bookingConfirmed, bookingReceived, superseded } from "@/server/availability";
 
 const TYPES = ["company", "agent", "individual"] as const;
 export type ClientType = (typeof TYPES)[number];
@@ -305,12 +305,12 @@ export async function getClientDetail(id: string) {
       }>(sql`
         select
           b.id, b.number, b.status, b.is_sale, f.layout, (b.data ? 'revisedBy') as revised,
-          ${invoicedFrom(sql.raw("b"))} as converted,
-          exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active') as confirmed,
+          ${superseded(sql.raw("b"))} as converted,
+          ${bookingConfirmed(sql.raw("b"))} as confirmed,
           b.bill_date::text as bill_date,
           b.total::float8 as total,
           coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid,
-          coalesce((select sum(q.amount) from payments q where q.for_bill_id = b.id and q.status = 'active'), 0)::float8 as received,
+          ${bookingReceived(sql.raw("b"))}::float8 as received,
           btrim(coalesce(b.data->'details'->>'bookingRef', '')) as team,
           btrim(coalesce(b.data->'details'->>'eventName', '')) as event
         from bills b

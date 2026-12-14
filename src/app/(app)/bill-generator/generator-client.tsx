@@ -829,6 +829,7 @@ function GeneratorForm({
     total,
     notes,
     paid: null,
+    stayTimes: true,
     schedule,
   };
 
@@ -1117,7 +1118,7 @@ function GeneratorForm({
                 ) : null}
                 {has("members") ? (
                   <Field label="Members" htmlFor="d-members">
-                    <Input id="d-members" inputMode="numeric" value={details.members} onChange={(e) => setDetail({ members: e.target.value })} />
+                    <Input id="d-members" value={details.members} onChange={(e) => setDetail({ members: e.target.value })} />
                   </Field>
                 ) : null}
                 {/*

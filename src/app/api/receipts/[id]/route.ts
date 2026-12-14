@@ -81,8 +81,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       d.total::float8 as doc_total, d.data as doc_data,
       nullif(d.data->'details'->>'bookingRef', '') as doc_team,
       (
-        select coalesce(sum(q.amount), 0)::float8 from payments q
-        where q.for_bill_id = p.for_bill_id and q.status = 'active'
+        with recursive up(id, source_bill_id, depth) as (
+          select x.id, x.source_bill_id, 1 from bills x where x.id = p.for_bill_id
+          union all
+          select px.id, px.source_bill_id, up.depth + 1 from bills px join up on px.id = up.source_bill_id where up.depth < 6
+        )
+        select coalesce(sum(q.amount), 0)::float8 from up join payments q on q.for_bill_id = up.id
+        where q.status = 'active'
           and (q.paid_on, q.created_at) <= (p.paid_on, p.created_at)
       ) as doc_received
     from payments p

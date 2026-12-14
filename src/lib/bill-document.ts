@@ -327,6 +327,12 @@ export type BillDoc = {
   /** Today, in India, to tell which instalments are overdue. */
   today?: string;
   /**
+   * Print the standard check-in and check-out times in the notes. On for a
+   * draft and for every document issued since the line was added; a document
+   * issued before that keeps the notes it was issued with.
+   */
+  stayTimes?: boolean;
+  /**
    * A booking confirmation: the payments received on the quotation, oldest
    * first, up to the one this confirmation is for. `paid` is their sum.
    */
@@ -529,10 +535,12 @@ export const isBookingConfirmation = (doc: Pick<BillDoc, "layout" | "paid" | "ca
 export const DISPUTES_NOTE = "All disputes are subject to Indore jurisdiction only.";
 /** Also the one note on every payment receipt. */
 export const REFUND_NOTE = "Refund only in case of event cancellation. No refund for self-cancellation.";
+/** The hotel's standard timings, in the user's words. On documents issued since it was added (see BillDoc.stayTimes). */
+export const STAY_TIMES_NOTE = "Standard check-in time is 12:00 PM & check-out time is 11:00 AM.";
 
 export type FixedNotes = { heading: string; points: string[]; lines: string[]; closing: string };
 
-type NotedDoc = Pick<BillDoc, "layout" | "details" | "schedule" | "paid" | "cancelled">;
+type NotedDoc = Pick<BillDoc, "layout" | "details" | "schedule" | "paid" | "cancelled" | "stayTimes">;
 
 /** When the 2nd instalment is due: from the payment schedule on a quotation, from its own date on a proforma. */
 function secondDue(doc: NotedDoc) {
@@ -563,6 +571,7 @@ export function fixedNotes(doc: NotedDoc): FixedNotes | null {
       due ? `2nd Installment should be paid ${due} or else the booking will be placed on hold.` : "",
       "Full payment should be paid at the time of check-in.",
       occupancy ? `The rates are per room, on ${occupancy} occupancy.` : "",
+      doc.stayTimes ? STAY_TIMES_NOTE : "",
       REFUND_NOTE,
     ].filter(Boolean),
     lines: proforma ? [DISPUTES_NOTE] : [],

@@ -1,13 +1,15 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import { schema } from "@/db";
 import { asLayout, readDetails, readSchedule, type BillDoc, type DocClient, type DocCompany, type DocPayment } from "@/lib/bill-document";
 import { round2, todayISO } from "@/lib/format";
 import type { Executor } from "./availability";
+import { bookingPayments } from "./bookings";
 
 type Snapshot = {
   company?: Partial<DocCompany>;
   client?: Partial<DocClient>;
   format?: { title?: string; hasTaxLine?: boolean; layout?: string };
+  stayTimes?: boolean;
 } | null;
 
 /** Where the company's logo and stamp can be fetched, with a version so a new upload shows at once. */
@@ -33,8 +35,10 @@ export async function pictureUrls(ex: Executor, companyId: string) {
   which: the quotation with the payments up to and including that one, so an
   earlier confirmation reads the same after later payments. Without it, the
   latest (every payment so far). Nothing is stored for a confirmation; a
-  cancelled payment drops out and the later ones move up. Null when the bill,
-  or that payment on it, is not found.
+  cancelled payment drops out and the later ones move up. The payments are the
+  booking's: a revised quotation carries on from the payments made on the
+  version before it, so its first new payment is the next confirmation. Null
+  when the bill, or that payment on it, is not found.
 */
 export async function loadBillDoc(
   ex: Executor,
@@ -57,11 +61,7 @@ export async function loadBillDoc(
     // An invoice: its payments and advances used on it. A quotation or proforma: the payments taken on it, oldest first.
     bill.isSale
       ? ex.execute<{ paid: number }>(sql`select coalesce(sum(amount), 0)::float8 as paid from bill_receipts where bill_id = ${bill.id}`)
-      : ex
-          .select({ id: schema.payments.id, paidOn: schema.payments.paidOn, mode: schema.payments.mode, reference: schema.payments.reference, amount: schema.payments.amount })
-          .from(schema.payments)
-          .where(and(eq(schema.payments.forBillId, bill.id), eq(schema.payments.status, "active")))
-          .orderBy(asc(schema.payments.paidOn), asc(schema.payments.createdAt)),
+      : bookingPayments(ex, bill.id),
   ]);
   // A quotation or proforma: the payments up to the confirmation asked for.
   let taken = Array.isArray(paidRow) ? paidRow : [];
@@ -139,6 +139,8 @@ export async function loadBillDoc(
     paid,
     schedule: readSchedule(bill.data),
     today: todayISO(),
+    // A draft shows the notes it will be issued with; an issued document keeps the ones it was issued with.
+    stayTimes: bill.status === "draft" || Boolean((bill.snapshot as Snapshot)?.stayTimes),
     ...(confirmed
       ? { payments, confirmationNo: payments.length, confirmedOn: payments[payments.length - 1]?.paidOn ?? "" }
       : {}),

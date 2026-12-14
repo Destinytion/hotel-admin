@@ -5,7 +5,7 @@ import { requireUser } from "@/lib/session";
 import { addDays, dayName, fmtDate, fmtDateLong, inr, round2, todayISO } from "@/lib/format";
 import { cx } from "@/components/ui";
 import { planStatus, readSchedule } from "@/lib/bill-document";
-import { invoicedFrom, nights } from "@/server/availability";
+import { bookingConfirmed, bookingReceived, nights, superseded } from "@/server/availability";
 import { inventoryScreen } from "@/lib/features";
 import { roomCosts } from "@/server/payables";
 import { SearchIconButton } from "@/components/command-palette";
@@ -106,9 +106,9 @@ async function HomeContent() {
       booked as (
         select d.total - got.amount as due
         from bills d
-        cross join lateral (select coalesce(sum(q.amount), 0) as amount from payments q where q.for_bill_id = d.id and q.status = 'active') got
-        where d.status = 'final' and not d.is_sale and got.amount > 0
-          and not ${invoicedFrom(sql.raw("d"))}
+        cross join lateral (select ${bookingReceived(sql.raw("d"))} as amount) got
+        where d.status = 'final' and not d.is_sale and ${bookingConfirmed(sql.raw("d"))}
+          and not ${superseded(sql.raw("d"))}
       )
       select
         (coalesce((select sum(due) from open where due > 0.004), 0) + coalesce((select sum(due) from booked where due > 0.004), 0))::float8 as to_collect,
@@ -148,7 +148,7 @@ async function HomeContent() {
           b.total::float8 as total,
           (case when b.is_sale
             then coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)
-            else coalesce((select sum(q.amount) from payments q where q.for_bill_id = b.id and q.status = 'active'), 0)
+            else ${bookingReceived(sql.raw("b"))}
           end)::float8 as paid
         from bills b
         join formats f on f.id = b.format_id
@@ -161,7 +161,7 @@ async function HomeContent() {
             -- Not invoiced yet: a proforma, or a quotation the client has paid on (confirmed).
             not exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.status <> 'cancelled')
             and (f.layout = 'proforma'
-              or (f.layout = 'quotation' and exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')))))
+              or (f.layout = 'quotation' and ${bookingConfirmed(sql.raw("b"))}))))
       ) x
       where check_in::date between ${today}::date and ${weekEnd}::date
       order by check_in, client
@@ -184,7 +184,7 @@ async function HomeContent() {
       where b.status = 'final' and f.layout = 'quotation'
         and not exists (select 1 from bills ch where ch.source_bill_id = b.id and ch.status <> 'cancelled')
         -- A quotation the client has paid on is a confirmed booking, no longer waiting for an answer.
-        and not exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')
+        and not ${bookingConfirmed(sql.raw("b"))}
       order by b.bill_date, b.created_at
     `),
     // Bills still owed on, oldest first.
@@ -260,9 +260,9 @@ async function HomeContent() {
       left join lateral (
         select cc.phone from client_contacts cc where cc.client_id = c.id order by cc.is_primary desc, cc.created_at limit 1
       ) pc on true
-      cross join lateral (select coalesce(sum(q.amount), 0) as amount from payments q where q.for_bill_id = b.id and q.status = 'active') got
-      where b.status = 'final' and not b.is_sale and got.amount > 0
-        and not ${invoicedFrom(sql.raw("b"))}
+      cross join lateral (select ${bookingReceived(sql.raw("b"))} as amount) got
+      where b.status = 'final' and not b.is_sale and ${bookingConfirmed(sql.raw("b"))}
+        and not ${superseded(sql.raw("b"))}
     `),
   ]);
 

@@ -256,7 +256,7 @@ try {
     "Amount per Day", "Total Days of Stay", "Discount (10%)", "- ₹5,200", "Amount after discount", "₹46,800", "GST @ 5%", "₹2,340", "Total Amount", "₹49,140",
     "Rupees Forty Nine Thousand One Hundred Forty Only",
     // The fixed notes; the blanks left empty here are left out.
-    "Important Notes", "Full payment should be paid at the time of check-in.", "No refund for self-cancellation.",
+    "Important Notes", "Full payment should be paid at the time of check-in.", "Standard check-in time is 12:00 PM & check-out time is 11:00 AM.", "No refund for self-cancellation.",
     "All disputes are subject to Indore jurisdiction only.", "Looking forward to hosting your team at", "Current Account Details", "Bank name: Central Bank of India", "Account number: 5320185694", "IFSC code: CBIN0281384",
   ];
   miss = missingFrom(f.pdfText.text.toUpperCase(), proWanted.map((w) => w.toUpperCase()));
@@ -264,6 +264,11 @@ try {
   miss = missingFrom(f.wordText.toUpperCase(), proWanted.map((w) => w.toUpperCase()));
   record("the proforma Word file has every part of its format", miss.length === 0, miss.join(" | "));
   await me.shot("formats\\proforma-screen", true);
+  // A document issued before the timings line was added keeps the notes it was issued with.
+  await db.query("update bills set snapshot = snapshot - 'stayTimes' where id = $1", [pro.id]);
+  const older = await files("proforma-older", pro.id);
+  record("a proforma issued before the timings line was added does not gain it", !older.pdfText.text.includes("Standard check-in time") && !older.wordText.includes("Standard check-in time"));
+  await db.query(`update bills set snapshot = snapshot || '{"stayTimes": true}'::jsonb where id = $1`, [pro.id]);
 
   // =====================================================================
   section("Payment receipt");

@@ -1,7 +1,7 @@
 import { billFileName } from "@/lib/bill-filename";
 import Link from "@/components/link";
 import { notFound, redirect } from "next/navigation";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { billState } from "@/lib/bill-state";
@@ -11,6 +11,8 @@ import { ArrowLeft, CaretDown, Check, WhatsappLogo } from "@phosphor-icons/react
 import { PageHeader, StatusBadge, cx } from "@/components/ui";
 import { BillPaper, type PaperData } from "@/components/bill-paper";
 import { loadBillDoc, pictureUrls } from "@/server/bill-doc";
+import { bookingDocs, documentReceived, successorOf } from "@/server/bookings";
+import { keptForBooking } from "@/server/availability";
 import { asLayout, convertsTo, planSummary } from "@/lib/bill-document";
 import { BillActions } from "./bill-actions";
 import { BillPayments } from "./bill-payments";
@@ -55,13 +57,16 @@ async function BillContent({ params }: { params: Params }) {
     order by a.created_at
   `);
 
-  const [history, payments, uses, advances, contact, formats, madeFromThis, loaded, pictures] = await Promise.all([
+  // A booking's money is counted across its versions: a revised quotation, or a proforma
+  // made from a paid quotation, shows what was paid on the document before it too.
+  const docs = bill.isSale ? [bill.id] : await bookingDocs(db, bill.id);
+  const [history, payments, uses, advances, contact, formats, loaded, pictures, bookingGot, successor] = await Promise.all([
     historyQuery,
-    // An invoice's payments; on a quotation or proforma, the advance and instalments taken on it.
+    // An invoice's payments; on a quotation or proforma, the advance and instalments taken on the booking.
     db
       .select()
       .from(schema.payments)
-      .where(bill.isSale ? eq(schema.payments.billId, bill.id) : eq(schema.payments.forBillId, bill.id))
+      .where(bill.isSale ? eq(schema.payments.billId, bill.id) : inArray(schema.payments.forBillId, docs))
       .orderBy(desc(schema.payments.paidOn), desc(schema.payments.createdAt)),
     // Parts of advances used on this bill.
     db
@@ -78,13 +83,23 @@ async function BillContent({ params }: { params: Params }) {
       .innerJoin(schema.payments, eq(schema.payments.id, schema.advanceUses.advanceId))
       .where(eq(schema.advanceUses.billId, bill.id))
       .orderBy(desc(schema.advanceUses.usedOn), desc(schema.advanceUses.createdAt)),
-    // Advances from this client to this company with something left to use.
+    // This client's credit with this company that is free to use: advances with something
+    // left (not one kept for a live booking: that goes on the booking's own bill), and
+    // payments made on a bill that was cancelled afterwards.
     db.execute<{ id: string; paid_on: string; amount: number; left: number; receipt_number: string | null; notes: string }>(sql`
-      select p.id, p.paid_on::text as paid_on, p.amount::float8 as amount, p.receipt_number, p.notes,
+      select p.id, p.paid_on::text as paid_on, p.amount::float8 as amount, p.receipt_number,
+        case
+          when p.kind = 'payment' then 'Paid on ' || coalesce(cb.number, 'a bill') || ', since cancelled'
+          when fd.number is not null and p.notes = '' then 'Paid on ' || fd.number
+          else p.notes
+        end as notes,
         (p.amount - coalesce((select sum(u.amount) from advance_uses u where u.advance_id = p.id), 0))::float8 as left
       from payments p
+      left join bills cb on cb.id = p.bill_id
+      left join bills fd on fd.id = p.for_bill_id
       where p.client_id = ${bill.clientId} and p.company_id = ${bill.companyId}
-        and p.kind = 'advance' and p.status = 'active'
+        and p.status = 'active'
+        and ((p.kind = 'advance' and not ${keptForBooking(sql.raw("p"))}) or (p.kind = 'payment' and cb.status = 'cancelled'))
         and p.amount > coalesce((select sum(u.amount) from advance_uses u where u.advance_id = p.id), 0)
       order by p.paid_on, p.created_at
     `),
@@ -101,16 +116,16 @@ async function BillContent({ params }: { params: Params }) {
       .from(schema.formats)
       .where(and(eq(schema.formats.companyId, bill.companyId), eq(schema.formats.active, true)))
       .orderBy(asc(schema.formats.createdAt), asc(schema.formats.name)),
-    // Invoices already made from this quotation or proforma. Shown only here, never printed.
-    db
-      .select({ id: schema.bills.id, number: schema.bills.number, status: schema.bills.status, isSale: schema.bills.isSale })
-      .from(schema.bills)
-      .where(and(eq(schema.bills.sourceBillId, bill.id), sql`${schema.bills.status} <> 'cancelled'`)),
     // The bill as printed, the same as its PDF and Word downloads, and its logo and stamp.
     loadBillDoc(db, bill.id, { bill }),
     pictureUrls(db, bill.companyId),
+    // What the booking has received and not yet put on a bill.
+    bill.isSale ? 0 : documentReceived(db, bill.id),
+    // The newer document that took this one's place: its revision, or the proforma or bill made from it.
+    bill.isSale ? null : successorOf(db, bill.id),
   ]);
-  const convertedTo = madeFromThis.find((b) => b.isSale && b.status === "final") ?? null;
+  // Once a proforma or bill is made from it, the booking carries on there: payments, changes and the next step.
+  const convertedTo = bill.status === "final" ? successor : null;
   const formatLayout = asLayout(formats.find((f) => f.id === bill.formatId)?.layout);
   const target = convertsTo(formatLayout);
   const convertFormat = target ? formats.find((f) => f.layout === target) ?? null : null;
@@ -122,7 +137,8 @@ async function BillContent({ params }: { params: Params }) {
     payments.filter((p) => p.status === "active").reduce((sum, p) => sum + Number(p.amount), 0) +
       uses.filter((u) => u.status === "active").reduce((sum, u) => sum + Number(u.amount), 0),
   );
-  const outstanding = round2(total - paid);
+  // A quotation or proforma owes its total less what the booking has in hand.
+  const outstanding = bill.isSale || convertedTo || bill.status !== "final" ? round2(total - paid) : round2(total - bookingGot);
   // The newer version that replaced this quotation or proforma, if any. Shown only here, never printed.
   const revisedBy = (bill.data as { revisedBy?: string } | null)?.revisedBy ?? null;
   // The bill issued in place of this one (a GST bill instead of the Non-GST one, say).
@@ -193,7 +209,7 @@ async function BillContent({ params }: { params: Params }) {
   const fullyPaid = outstanding <= 0.004 && (bill.isSale || paid > 0.004);
   // Quotation → Confirmed → Invoiced → Paid. A bill made straight away, with nothing before it, has only the last two.
   const stepNames = bill.isSale && !bill.sourceBillId ? ["Invoiced", "Paid"] : [formatLayout === "proforma" ? "Proforma" : "Quotation", "Confirmed", "Invoiced", "Paid"];
-  const at = bill.isSale ? (fullyPaid ? stepNames.length : stepNames.length - 2) : convertedTo ? 2 : paid > 0.004 ? 1 : 0;
+  const at = bill.isSale ? (fullyPaid ? stepNames.length : stepNames.length - 2) : convertedTo?.isSale ? 2 : paid > 0.004 ? 1 : 0;
   const showSteps = bill.status === "final" && !revisedBy && !replacedBy;
   const nextRow = bill.isSale ? undefined : planSummary(loaded!.doc).rows.find((r) => r.state !== "received" && r.amount > 0);
   const dear = snapshot.client.contact ? snapshot.client.contact.split(" ")[0] : snapshot.client.name;
@@ -256,8 +272,8 @@ async function BillContent({ params }: { params: Params }) {
     formats: convertFormat ? [convertFormat, ...formats.filter((f) => f.id !== convertFormat.id)] : formats,
     formatId: bill.formatId,
     isSale: bill.isSale,
-    // Once money is in, the booking is confirmed: price changes are made when converting to the invoice.
-    canRevise: !bill.isSale && bill.status === "final" && !convertedTo && paid <= 0.004,
+    // A paid quotation can be revised too: its payments and confirmations carry over to the new version.
+    canRevise: !bill.isSale && bill.status === "final" && !convertedTo,
     convert:
       !bill.isSale && bill.status === "final" && !convertedTo && convertFormat
         ? { formatId: convertFormat.id, label: convertFormat.layout === "gst" ? "Convert to GST Invoice" : "Convert to Non-GST Invoice" }
@@ -377,7 +393,7 @@ async function BillContent({ params }: { params: Params }) {
                 </dd>
                 <dt className="border-t border-line pt-2 font-medium text-fg max-md:flex max-md:items-center">{bill.isSale ? "Outstanding" : "Balance"}</dt>
                 <dd className="border-t border-line pt-2 text-right font-semibold text-fg max-md:text-[22px] max-md:leading-7">
-                  {bill.status === "cancelled" ? "Cancelled" : convertedTo ? "On the invoice" : inr(outstanding)}
+                  {bill.status === "cancelled" ? "Cancelled" : convertedTo ? (convertedTo.isSale ? "On the invoice" : "On the proforma") : inr(outstanding)}
                 </dd>
               </>
             ) : null}

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/session";
 import { todayISO } from "@/lib/format";
-import { invoicedFrom } from "@/server/availability";
+import { bookingConfirmed, bookingReceived, superseded } from "@/server/availability";
 import { BillsClient, type BillRow } from "./bills-client";
 
 export const metadata = { title: "Bills | Hotel Admin" };
@@ -35,13 +35,14 @@ async function BillsContent() {
   }>(sql`
     select
       b.id, b.number, b.status, b.is_sale, (b.data ? 'revisedBy') as revised,
-      ${invoicedFrom(sql.raw("b"))} as converted,
-      exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active') as confirmed,
+      -- A newer document took its place (its proforma or bill); the booking is counted there.
+      ${superseded(sql.raw("b"))} as converted,
+      ${bookingConfirmed(sql.raw("b"))} as confirmed,
       b.bill_date::text as bill_date,
       b.total::float8 as total,
       coalesce((select sum(r.amount) from bill_receipts r where r.bill_id = b.id), 0)::float8 as paid,
-      -- Money taken on a quotation or proforma itself, before there is an invoice.
-      coalesce((select sum(q.amount) from payments q where q.for_bill_id = b.id and q.status = 'active'), 0)::float8 as received,
+      -- Money taken on a quotation or proforma's booking (on it, or on what it was made from), before there is an invoice.
+      ${bookingReceived(sql.raw("b"))}::float8 as received,
       f.title, f.layout, c.id as client_id, c.name as client, co.id as company_id, co.name as company, co.initials, co.color,
       -- The team (one client, say a college, can send several) and the event, to search and group by.
       btrim(coalesce(b.data->'details'->>'bookingRef', '')) as team,

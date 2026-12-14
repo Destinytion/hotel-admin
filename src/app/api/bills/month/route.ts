@@ -7,6 +7,7 @@ import { auth } from "@/lib/auth";
 import { loadBillDoc } from "@/server/bill-doc";
 import { renderBillPdf } from "@/server/bill-pdf";
 import { companyPictures, type CompanyPictures } from "@/server/doc-assets";
+import { bookingConfirmed } from "@/server/availability";
 
 /*
   Every bill of one month as PDFs in one ZIP, for the accountant:
@@ -53,7 +54,7 @@ export async function GET(request: Request) {
       ${type ? sql`and f.layout = ${type}` : sql``}
       ${status === "confirmed"
         ? sql`and not b.is_sale
-          and exists (select 1 from payments q where q.for_bill_id = b.id and q.status = 'active')`
+          and ${bookingConfirmed(sql.raw("b"))}`
         : sql``}
     order by f.name, b.bill_date, b.number
   `);

@@ -10,7 +10,7 @@
 # Microsoft Edge, and `npm install`. Output and screenshots go to test-output/.
 
 param(
-  [string[]]$Suites = @("workflow", "access", "items", "formats", "receipts", "reports", "extras", "zoho", "multi-user", "flow", "back", "autosave"),
+  [string[]]$Suites = @("workflow", "access", "items", "formats", "receipts", "reports", "extras", "zoho", "multi-user", "flow", "back", "autosave", "bookings"),
   [switch]$NoBuild
 )
 $ErrorActionPreference = "Stop"
@@ -49,6 +49,8 @@ $plan = @{
   "back"       = @{ users = $owner; seed = $true; script = "phone-back-test"; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
   # A bill saves itself as a draft while it is typed, and Start fresh clears it.
   "autosave"   = @{ users = $owner; seed = $true; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
+  # A booking's money is counted once and stays with the booking (cancelled bills, revisions, proformas, name changes).
+  "bookings"   = @{ users = $owner; seed = $true; args = { param($b) @($b, "owner@example.com", "owner-pass-12345") } }
 }
 
 if (-not $NoBuild) {

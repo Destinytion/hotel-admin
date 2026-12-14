@@ -9,6 +9,7 @@ import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity, userName } from "@/server/activity";
 import { advanceLeft, billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
 import { checkPaidOn } from "@/server/paid-on";
+import { keptFor } from "@/server/bookings";
 
 export type AdvanceInput = {
   companyId: string;
@@ -108,11 +109,16 @@ export async function cancelPayment(id: string) {
 }
 
 /*
-  Uses an advance, in full or in part, to pay a bill. Leave the amount out to
-  use whatever is left of the advance. The amount must be no more than what is
-  left of the advance or still due on the bill, and both must belong to the
-  same company, since one company's money cannot settle another's bill. What
-  is not used stays as credit for a later bill.
+  Uses the client's credit, in full or in part, to pay a bill. Leave the amount
+  out to use whatever is left of it. The amount must be no more than what is
+  left or still due on the bill, and both must belong to the same company,
+  since one company's money cannot settle another's bill. What is not used
+  stays as credit for a later bill.
+
+  Credit is an advance, or a payment made on a bill that was cancelled
+  afterwards (the money is still the client's). An advance taken on a
+  quotation or proforma is kept for that booking while the booking is live:
+  it goes on the booking's own bill, not on another one.
 */
 export async function applyAdvance(input: { paymentId: string; billId: string; amount?: number }) {
   return run(async () => {
@@ -137,8 +143,19 @@ export async function applyAdvance(input: { paymentId: string; billId: string; a
       if (bill.status !== "final" || !bill.isSale) {
         throw new UserError("An advance can only be used on a finalised bill.");
       }
-      if (advance.kind !== "advance" || advance.status !== "active") {
-        throw new UserError("This advance has been cancelled.");
+      if (advance.status !== "active") throw new UserError("This payment has been cancelled.");
+      if (advance.kind !== "advance") {
+        // A payment made on a bill: free to use elsewhere only once that bill is cancelled.
+        const [on] = advance.billId
+          ? await tx.select({ number: schema.bills.number, status: schema.bills.status }).from(schema.bills).where(eq(schema.bills.id, advance.billId))
+          : [];
+        if (!on || on.status !== "cancelled") {
+          throw new UserError(on ? `This payment is on ${on.number}. It cannot pay another bill.` : "This payment cannot be used on a bill.");
+        }
+      }
+      const booking = await keptFor(tx, advance.id);
+      if (booking) {
+        throw new UserError(`This is the advance on booking ${booking}. It goes on that booking's bill.`);
       }
       if (advance.clientId !== bill.clientId) throw new UserError("This advance is from a different client.");
       if (advance.companyId !== bill.companyId) {
@@ -175,7 +192,9 @@ export async function applyAdvance(input: { paymentId: string; billId: string; a
         entity: "payment",
         entityId: advance.id,
         summary:
-          amount === Number(advance.amount)
+          advance.kind !== "advance"
+            ? `${inr(amount)} paid on a cancelled bill (receipt ${advance.receiptNumber}) to ${bill.number}`
+            : amount === Number(advance.amount)
             ? `advance ${advance.receiptNumber} of ${inr(amount)} to ${bill.number}`
             : amount === left
               ? `the last ${inr(amount)} of advance ${advance.receiptNumber} to ${bill.number}`
