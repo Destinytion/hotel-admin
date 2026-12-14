@@ -240,7 +240,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
       throw new UserError("The discount % must be between 0 and 100.");
     }
     const discountPercent = percentIn ? round2(percentIn) : null;
-    const { subtotal, tax: taxTotal, discount, total } = billTotals(lines, layout, format.hasTaxLine, taxPercent, discountIn, discountPercent);
+    const { subtotal, tax: taxTotal, discount, roundOff, total } = billTotals(lines, layout, format.hasTaxLine, taxPercent, discountIn, discountPercent);
     if (total < 0) throw new UserError("The discount is more than the bill.");
     const schedule = hasField(layout, "schedule") ? cleanSchedule(input.schedule) : [];
     if (finalise) {
@@ -310,7 +310,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         isSale: format.countsAsSale,
         // The bill keeps the client's details as typed for it.
         data: {
-          taxPercent, notes: text(input.notes), discount, discountPercent, discountFirst: true, details, billTo, showGstin: Boolean(input.showGstin), schedule,
+          taxPercent, notes: text(input.notes), discount, discountPercent, discountFirst: true, roundOff, details, billTo, showGstin: Boolean(input.showGstin), schedule,
           // Keep the choice on drafts even if a custom stay happens to match the booking.
           customRoomPositions: finalise ? undefined : input.lines.flatMap((l, i) => l.kind === "room" && l.customDates ? [i] : []),
         },

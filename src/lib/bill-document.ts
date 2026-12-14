@@ -324,6 +324,12 @@ export type BillDoc = {
   paid?: number | null;
   /** Quotation: the payment schedule. */
   schedule?: ScheduleRow[];
+  /**
+   * What rounding the total to the nearest rupee added (0.50) or took off
+   * (-0.30). Set on bills made since totals are rounded; older ones have none
+   * and print their total as it was.
+   */
+  roundOff?: number;
   /** Today, in India, to tell which instalments are overdue. */
   today?: string;
   /**
@@ -487,6 +493,7 @@ export function totalRows(doc: BillDoc): { label: string; value: number; strong?
     rows.push({ label: quote ? `GST (${doc.taxPercent}%)` : `GST @ ${doc.taxPercent}%`, value: doc.tax });
   }
   if (!doc.discountFirst && doc.discount > 0) rows.push(discountRow);
+  if (doc.roundOff) rows.push({ label: "Round off", value: doc.roundOff });
   rows.push({
     label: doc.layout === "gst" ? "Grand Total (incl. GST)" : rateFirst(doc.layout) ? "Total Amount" : "Grand Total",
     value: doc.total,
@@ -608,7 +615,13 @@ export function billTotals(
         : round2(Math.max(discount, 0));
   const taxable = discountFirst ? Math.max(round2(subtotal - off), 0) : subtotal;
   const tax = hasTaxLine ? round2((taxable * taxPercent) / 100) : 0;
-  return { subtotal, tax, discount: off, total: round2(subtotal + tax - off) };
+  // The total is rounded to the nearest rupee (50 paise and over go up), as the
+  // user asked: 83,632.50 is billed as 83,633. What was added or taken off to
+  // get there is kept as `roundOff` and printed as its own line, so the figures
+  // above the total still add up to it.
+  const exact = round2(subtotal + tax - off);
+  const total = Math.round(exact);
+  return { subtotal, tax, discount: off, roundOff: round2(total - exact), total };
 }
 
 /** What GST is charged on: the amount after the discount on a bill that takes it off first, else the whole amount. */

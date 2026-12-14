@@ -2,7 +2,7 @@
 
 import { billFileName, type BillFileInfo } from "@/lib/bill-filename";
 import { DateInput } from "@/components/date-input";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button, ErrorText, Field, Input, Select, cx } from "@/components/ui";
 import { Menu, menuItem } from "@/components/menu";
@@ -135,8 +135,12 @@ export function BillActions({
     confirmation: { no: number; received: number } | null;
   } | null>(null);
 
+  // Set at once, before the screen redraws: a second tap in the same instant finds it set.
+  const saving = useRef(false);
   async function pay(event: React.FormEvent) {
     event.preventDefault();
+    if (saving.current) return;
+    saving.current = true;
     setPending(true);
     setError("");
     const plan = showPlan && withPlan ? [firstRow, ...planRows] : undefined;
@@ -149,6 +153,7 @@ export function BillActions({
       notes: instalments.length ? instalment : plan ? "Advance" : "",
       schedule: plan,
     });
+    saving.current = false;
     setPending(false);
     if (!result.ok) return setError(result.error);
     setSaved({ id: result.data.id, receiptNumber: result.data.receiptNumber, amount: Number(amount), paidOn, confirmation: result.data.confirmation });

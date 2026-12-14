@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { schema } from "@/db";
 import { fiscalYear, round2 } from "@/lib/format";
 import type { Executor } from "./availability";
@@ -21,6 +21,55 @@ export async function advanceLeft(ex: Executor, advance: { id: string; amount: s
     .from(schema.advanceUses)
     .where(eq(schema.advanceUses.advanceId, advance.id));
   return round2(Number(advance.amount) - used.total);
+}
+
+/**
+ * The same payment saved a moment ago by the same person: what a double tap
+ * on Save sends again. The second save is answered with the first, so there
+ * is one payment and one receipt. Everything must match (who, where, amount,
+ * date, mode, reference and note), and only for a few seconds: a second
+ * instalment of the same amount, typed in again, is a payment of its own.
+ * Call inside the transaction, after taking the lock that makes two saves of
+ * the same payment take turns.
+ */
+export async function justRecorded(
+  ex: Executor,
+  p: {
+    userId: string;
+    companyId: string;
+    clientId: string;
+    billId: string | null;
+    forBillId: string | null;
+    kind: "payment" | "advance";
+    amount: number;
+    mode: string;
+    reference: string;
+    notes: string;
+    paidOn: string;
+  },
+) {
+  const [row] = await ex
+    .select({ id: schema.payments.id, receiptNumber: schema.payments.receiptNumber })
+    .from(schema.payments)
+    .where(
+      and(
+        eq(schema.payments.createdBy, p.userId),
+        eq(schema.payments.status, "active"),
+        eq(schema.payments.kind, p.kind),
+        eq(schema.payments.companyId, p.companyId),
+        eq(schema.payments.clientId, p.clientId),
+        p.billId ? eq(schema.payments.billId, p.billId) : isNull(schema.payments.billId),
+        p.forBillId ? eq(schema.payments.forBillId, p.forBillId) : isNull(schema.payments.forBillId),
+        eq(schema.payments.amount, p.amount.toFixed(2)),
+        eq(schema.payments.mode, p.mode),
+        eq(schema.payments.reference, p.reference),
+        eq(schema.payments.notes, p.notes),
+        eq(schema.payments.paidOn, p.paidOn),
+        sql`${schema.payments.createdAt} > now() - interval '10 seconds'`,
+      ),
+    )
+    .limit(1);
+  return row?.receiptNumber ? { id: row.id, receiptNumber: row.receiptNumber } : null;
 }
 
 export type ReceiptSnapshot = {

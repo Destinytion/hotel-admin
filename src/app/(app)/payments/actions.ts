@@ -1,13 +1,13 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/session";
 import { inr, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity, userName } from "@/server/activity";
-import { advanceLeft, billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
+import { advanceLeft, billOutstanding, issueReceiptNumber, justRecorded, receiptSnapshot } from "@/server/receipts";
 import { checkPaidOn } from "@/server/paid-on";
 import { keptFor } from "@/server/bookings";
 
@@ -40,6 +40,23 @@ export async function recordAdvance(input: AdvanceInput) {
       ]);
       if (!company) throw new UserError("That company could not be found.");
       if (!client) throw new UserError("That client could not be found.");
+      // Save pressed twice: the second is answered with the advance the first one made.
+      // Two saves for the same client take turns here, so the second sees the first.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"advance:" + client.id}))`);
+      const twin = await justRecorded(tx, {
+        userId: user.id,
+        companyId: company.id,
+        clientId: client.id,
+        billId: null,
+        forBillId: null,
+        kind: "advance",
+        amount,
+        mode: text(input.mode, 40),
+        reference: text(input.reference, 200),
+        notes: text(input.notes, 500),
+        paidOn: input.paidOn,
+      });
+      if (twin) return twin;
       // Numbered in the year the receipt is issued, whatever the date the money came in.
       const receiptNumber = await issueReceiptNumber(tx, company, todayISO());
       const [payment] = await tx

@@ -349,7 +349,7 @@ try {
   // =====================================================================
   section("Passwords alongside Zoho");
   await visitor.passwordSignIn(INVITED.email, "guess-a-password-1");
-  record("a Zoho-only person has no password to guess", (await visitor.sees("The email or password is not right.")) && (await visitor.path()) === "/login");
+  record("a Zoho-only person has no password to guess", (await visitor.sees("The email, username or password is not right.")) && (await visitor.path()) === "/login");
 
   await owner.goto("/settings");
   await owner.waitFor("document.querySelector('[data-people] li')");

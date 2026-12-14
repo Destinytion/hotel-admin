@@ -6,6 +6,8 @@
 //   4. a revised quotation carries its payments (and its plan) over
 //   5. the advance follows the booking when the bill is to another name
 //   6. a booking's advance cannot pay a different bill
+//   7. Save pressed twice records one payment
+//   8. a total with paise is rounded to the nearest rupee
 //
 // No browser: it signs in and sends the same saves the screens send, then reads
 // the pages and the database. Run against a throwaway database with the seeded
@@ -278,6 +280,67 @@ try {
     await call("cancelBill", [qh]);
     record("once the booking is declined, its advance is free credit", /₹10,000/.test(await credit(other)));
     record("and can be used", (await call("applyAdvance", [{ paymentId: ph.data.id, billId: other, amount: 7000 }])).ok && (await paidOn(other)) === 10000);
+  }
+
+  section("7. Save pressed twice");
+  {
+    const b = await issue("non-gst", "Twice College");
+    const [one, two] = await Promise.all([pay(b, 5000), pay(b, 5000)]);
+    const made = await q("select receipt_number from payments where bill_id = $1", [b]);
+    record("the same payment sent twice at once is recorded once", one.ok && two.ok && made.length === 1 && (await paidOn(b)) === 5000, made);
+    record("both taps are answered with the same receipt", one.data.receiptNumber === two.data.receiptNumber, [one.data, two.data]);
+    const again = await pay(b, 5000);
+    record("and once more straight after is still that one payment", again.ok && again.data.id === one.data.id && (await paidOn(b)) === 5000);
+    const other = await pay(b, 4000);
+    record("a different amount straight after is a payment of its own", other.ok && other.data.id !== one.data.id && (await paidOn(b)) === 9000);
+    await q("update payments set created_at = created_at - interval '1 minute' where id = $1", [one.data.id]);
+    const later = await pay(b, 5000);
+    record("the same amount again a minute later is a payment of its own", later.ok && later.data.id !== one.data.id && (await paidOn(b)) === 14000, later);
+
+    const qd = await issue("quotation", "Twice Two College");
+    const [c1, c2] = await Promise.all([pay(qd, 10000), pay(qd, 10000)]);
+    record("on a booking too: one advance, one Confirmation 1", c1.ok && c2.ok && c1.data.confirmation.no === 1 && c2.data.confirmation.no === 1 && c2.data.confirmation.received === 10000 && (await q("select 1 from payments where for_bill_id = $1", [qd])).length === 1, [c1, c2]);
+
+    const [client] = await q("select id from clients where name = 'Twice College'");
+    const advance = { companyId: company.id, clientId: client.id, amount: 2000, mode: "Cash", paidOn: today, reference: "", notes: "On account" };
+    const [a1, a2] = await Promise.all([call("recordAdvance", [advance]), call("recordAdvance", [advance])]);
+    record("an advance saved twice at once is one advance", a1.ok && a2.ok && a1.data.receiptNumber === a2.data.receiptNumber && (await q("select 1 from payments where client_id = $1 and kind = 'advance'", [client.id])).length === 1, [a1, a2]);
+  }
+
+  section("8. Totals rounded to the nearest rupee");
+  {
+    // 5 rooms x 2 nights at the rate, + 5% GST.
+    const taxed = async (layout, name, rate) => {
+      const r = await call("saveBill", [{ companyId: company.id, formatId: fmt[layout], billTo: person(name), billDate: today, taxPercent: 5, notes: "", details, lines: [room(rate)] }, true]);
+      if (!r.ok) throw new Error(`issue ${layout}: ${r.error}`);
+      const [b] = await q("select subtotal::float8 as subtotal, tax_total::float8 as tax, total::float8 as total, (data->>'roundOff')::float8 as round_off from bills where id = $1", [r.data.id]);
+      return { id: r.data.id, ...b };
+    };
+    const up = await taxed("quotation", "Round College", 3193);
+    record("31,930 + GST 1,596.50 = 33,526.50 is billed as 33,527", up.subtotal === 31930 && up.tax === 1596.5 && up.total === 33527 && up.round_off === 0.5, up);
+    const shown = await page(`/bills/${up.id}`);
+    record("the document shows the 50 paise as Round off, then the total", /GST \(5%\) ₹1,596\.50 Round off ₹0\.50 Total Amount ₹33,527(?!\.)/.test(shown), (shown.match(/GST \(5%\).{0,80}/) ?? [""])[0]);
+    record("and says it in words without paise", /Rupees Thirty Three Thousand Five Hundred Twenty Seven Only/.test(shown));
+    const full = await pay(up.id, 33527);
+    record("33,527 pays it in full", full.ok && (await money(up.id)).balance === "₹0", await money(up.id));
+    const inv = await copy(up.id, "non-gst");
+    const invoiced = await issueDraft(inv.data.id, { taxPercent: 5, lines: [room(3193)] });
+    const [ib] = await q("select total::float8 as total from bills where id = $1", [inv.data.id]);
+    record("its bill is 33,527 too, fully paid by the advance", invoiced.ok && ib.total === 33527 && (await paidOn(inv.data.id)) === 33527, [invoiced, ib]);
+
+    const down = await taxed("gst", "Round College", 3192.6);
+    record("33,522.30 is billed as 33,522 (under 50 paise goes down)", down.total === 33522 && down.round_off === -0.3, down);
+    const whole = await taxed("proforma", "Round College", 3000);
+    record("a total with no paise has no Round off line", whole.total === 31500 && whole.round_off === 0 && !/Round off/.test(await page(`/bills/${whole.id}`)), whole);
+
+    // A bill issued before totals were rounded keeps its paise.
+    const old = await taxed("non-gst", "Round College", 3193);
+    await q("update bills set total = 33526.50, data = data - 'roundOff' where id = $1", [old.id]);
+    const oldShown = await page(`/bills/${old.id}`);
+    record("a bill issued before this keeps its total with paise", /₹33,526\.50/.test(oldShown) && !/Round off/.test(oldShown));
+    const pdf = await fetch(`${BASE}/api/bills/${up.id}`, { headers: { Cookie: cookie } });
+    const docx = await fetch(`${BASE}/api/bills/${up.id}?as=docx`, { headers: { Cookie: cookie } });
+    record("the rounded document downloads as PDF and Word", pdf.status === 200 && docx.status === 200, [pdf.status, docx.status]);
   }
 } catch (error) {
   failed++;

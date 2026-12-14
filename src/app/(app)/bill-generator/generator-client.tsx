@@ -325,7 +325,7 @@ function GeneratorForm({
   const has = (field: FormatField) => hasField(layout, field);
   const [noteOpen, setNoteOpen] = useState(false);
   const amounts = useMemo(() => lines.map((l) => ({ amount: lineAmount(l) })), [lines]);
-  const { subtotal, tax, discount: discountShown, total } = billTotals(
+  const { subtotal, tax, discount: discountShown, roundOff, total } = billTotals(
     amounts,
     layout,
     Boolean(format?.hasTaxLine),
@@ -825,6 +825,7 @@ function GeneratorForm({
     discount: discountShown,
     discountPercent: discountMode === "percent" && discount > 0 ? discount : null,
     discountFirst: true,
+    roundOff,
     showGstin,
     total,
     notes,
@@ -1199,6 +1200,12 @@ function GeneratorForm({
                     <div className="flex justify-between gap-3 text-fg-2">
                       <dt>Discount</dt>
                       <dd>- {inr(discountShown)}</dd>
+                    </div>
+                  ) : null}
+                  {roundOff ? (
+                    <div data-round-off className="flex justify-between gap-3 text-fg-2">
+                      <dt>Round off</dt>
+                      <dd>{roundOff < 0 ? `- ${inr(-roundOff)}` : inr(roundOff)}</dd>
                     </div>
                   ) : null}
                   <div className="flex justify-between gap-3 text-[16px] font-semibold text-fg">

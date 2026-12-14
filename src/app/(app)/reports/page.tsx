@@ -27,7 +27,7 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
     db.execute<{ month: string; bills: number; subtotal: number; tax: number; discount: number; total: number }>(sql`
       select to_char(b.bill_date, 'YYYY-MM') as month, count(*)::int as bills,
         sum(b.subtotal)::float8 as subtotal, sum(b.tax_total)::float8 as tax,
-        sum(b.subtotal + b.tax_total - b.total)::float8 as discount, sum(b.total)::float8 as total
+        sum(b.subtotal + b.tax_total - b.total + coalesce((b.data->>'roundOff')::numeric, 0))::float8 as discount, sum(b.total)::float8 as total
       from bills b
       where b.status = 'final' and b.is_sale and b.bill_date between ${from}::date and ${to}::date ${billCompany}
       group by 1 order by 1
@@ -43,7 +43,7 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
     `),
     db.execute<{ id: string; name: string; bills: number; subtotal: number; tax: number; discount: number; total: number }>(sql`
       select co.id, co.name, count(*)::int as bills, sum(b.subtotal)::float8 as subtotal,
-        sum(b.tax_total)::float8 as tax, sum(b.subtotal + b.tax_total - b.total)::float8 as discount, sum(b.total)::float8 as total
+        sum(b.tax_total)::float8 as tax, sum(b.subtotal + b.tax_total - b.total + coalesce((b.data->>'roundOff')::numeric, 0))::float8 as discount, sum(b.total)::float8 as total
       from bills b
       join companies co on co.id = b.company_id
       where b.status = 'final' and b.is_sale and b.bill_date between ${from}::date and ${to}::date ${billCompany}

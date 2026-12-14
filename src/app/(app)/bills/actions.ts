@@ -7,7 +7,7 @@ import { requireUser } from "@/lib/session";
 import { inr, round2, todayISO } from "@/lib/format";
 import { isUuid, run, text, UserError } from "@/lib/result";
 import { logActivity } from "@/server/activity";
-import { billOutstanding, issueReceiptNumber, receiptSnapshot } from "@/server/receipts";
+import { billOutstanding, issueReceiptNumber, justRecorded, receiptSnapshot } from "@/server/receipts";
 import { assertBookingFits, bookingPayments, documentReceived, successorOf } from "@/server/bookings";
 import { checkPaidOn } from "@/server/paid-on";
 import { quotationNote } from "@/lib/doc-styles";
@@ -68,6 +68,29 @@ export async function recordPayment(input: {
         throw new UserError("Payments can only be recorded once it is issued.");
       }
       const onDocument = !bill.isSale;
+      // On a quotation or proforma: which confirmation a payment makes (by date, so a late entry for an earlier date takes its place), and what was in by then.
+      const confirmationOf = async (paymentId: string) => {
+        if (!onDocument) return null;
+        const taken = await bookingPayments(tx, bill.id);
+        const at = taken.findIndex((p) => p.id === paymentId);
+        return { no: at + 1, received: round2(taken.slice(0, at + 1).reduce((sum, p) => sum + Number(p.amount), 0)) };
+      };
+      // Save pressed twice: the second is answered with the payment the first one made.
+      // (The bill's row is locked above, so the two take turns and the second sees the first.)
+      const twin = await justRecorded(tx, {
+        userId: user.id,
+        companyId: bill.companyId,
+        clientId: bill.clientId,
+        billId: onDocument ? null : bill.id,
+        forBillId: onDocument ? bill.id : null,
+        kind: onDocument ? "advance" : "payment",
+        amount,
+        mode: text(input.mode, 40),
+        reference: text(input.reference, 200),
+        notes: text(input.notes ?? "", 500),
+        paidOn: input.paidOn,
+      });
+      if (twin) return { id: twin.id, receiptNumber: twin.receiptNumber, confirmation: await confirmationOf(twin.id) };
       if (onDocument) {
         // A newer document has taken its place (the proforma or the bill made from it):
         // money now goes on that one, so one booking's payments are never split or taken twice.
@@ -141,14 +164,7 @@ export async function recordPayment(input: {
         summary: `a payment of ${inr(amount)} on ${bill.number}${input.notes ? ` (${text(input.notes, 100)})` : ""}, receipt ${receiptNumber}`,
         detail: { billId: bill.id, amount, ...(onDocument ? { advance: true } : {}) },
       });
-      // On a quotation or proforma: which confirmation this payment makes (by date, so a late entry for an earlier date takes its place), and what was in by then.
-      let confirmation: { no: number; received: number } | null = null;
-      if (onDocument) {
-        const taken = await bookingPayments(tx, bill.id);
-        const at = taken.findIndex((p) => p.id === payment.id);
-        confirmation = { no: at + 1, received: round2(taken.slice(0, at + 1).reduce((sum, p) => sum + Number(p.amount), 0)) };
-      }
-      return { id: payment.id, receiptNumber, confirmation };
+      return { id: payment.id, receiptNumber, confirmation: await confirmationOf(payment.id) };
     });
 
     refresh();
