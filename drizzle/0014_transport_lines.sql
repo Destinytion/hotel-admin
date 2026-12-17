@@ -1,0 +1,1 @@
+ALTER TYPE "public"."bill_line_kind" ADD VALUE 'transport';

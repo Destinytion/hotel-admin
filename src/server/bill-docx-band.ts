@@ -16,12 +16,17 @@ import {
   showsClientGstin,
   showsCompanyGstin,
   splitDescription,
+  chargeLines,
+  printsCharges,
+  transportLines,
   teamAboveClient,
   totalRows,
   type BillDoc,
 } from "@/lib/bill-document";
 import {
   bandColumns,
+  bandStayHeading,
+  bandTransportColumns,
   bandDetailRows,
   bandInstalment,
   bandMeta,
@@ -122,7 +127,7 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   const stayLines =
     rows.length || (quote && details.eventName)
       ? [
-          kicker(quote && details.eventName ? `${W.stay} · ${details.eventName}` : W.stay),
+          kicker(quote && details.eventName ? `${bandStayHeading(doc)} · ${details.eventName}` : bandStayHeading(doc)),
           table(
             [1400, stayW - 1400 - 260],
             rows.map(([label, value]) => [cell([para(label, { color: muted })], 1400, { padding: 15 }), cell([para(value, { align: "right" })], stayW - 1400 - 260, { padding: 15 })]),
@@ -138,13 +143,13 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   if (quote && doc.notes) blocks.push(para(doc.notes, { before: 240 }));
 
-  // Charges.
-  blocks.push(heading(W.charges));
-  const cols = bandColumns(layout, discountColumn(doc));
+  // Charges: rooms and anything else, then transport in a table of its own.
+  const itemsTable = (title: string, cols: ReturnType<typeof bandColumns>, items: BillDoc["lines"]) => {
+  blocks.push(heading(title));
   const widths = cols.map((c) => Math.round((CONTENT * c.width) / 100));
   widths[widths.length - 1] = CONTENT - widths.slice(0, -1).reduce((a, b) => a + b, 0);
   const head = cols.map((c, i) => cell([para(c.label, { bold: true, size: 8, color: white, align: c.right ? "right" : "left" })], widths[i], { shade: char, padding: 90 }));
-  const itemRows = doc.lines.map((l, n) => {
+  const itemRows = items.map((l, n) => {
     const d = splitDescription(l);
     const value = { sno: String(n + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
     return cols.map((c, j) =>
@@ -158,6 +163,9 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     );
   });
   blocks.push(table(widths, [head, ...itemRows], { header: true }), para("", { after: 120 }));
+  };
+  if (printsCharges(doc)) itemsTable(W.charges, bandColumns(layout, discountColumn(doc)), chargeLines(doc));
+  if (transportLines(doc).length) itemsTable("Transport", bandTransportColumns(layout), transportLines(doc));
 
   // GST table (a GST invoice), then the totals: a charcoal line above the total, no fill.
   if (layout === "gst") {

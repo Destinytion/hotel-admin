@@ -31,7 +31,8 @@ import {
 } from "@/lib/bill-document";
 
 export type BillLineInput = {
-  kind: "room" | "other";
+  /** "transport": a vehicle for the trip; its description is the vehicle, then the trip on the next line. */
+  kind: "room" | "other" | "transport";
   /** A room typed by hand rather than picked from your stock. */
   manual?: boolean;
   roomTypeId: string;
@@ -68,11 +69,13 @@ export type BillInput = {
   showGstin?: boolean;
   /** Quotation: the payment schedule. Ignored on other formats. */
   schedule?: ScheduleRow[];
+  /** A bill for transport alone: no rooms, and From and To instead of check-in and check-out. */
+  transportOnly?: boolean;
   lines: BillLineInput[];
 };
 
 /** Booking details as typed, trimmed, with dates checked. */
-function cleanDetails(input: BookingDetails | undefined): BookingDetails {
+function cleanDetails(input: BookingDetails | undefined, transportOnly = false): BookingDetails {
   const out = emptyDetails();
   for (const key of Object.keys(out) as (keyof BookingDetails)[]) {
     out[key] = text(String(input?.[key] ?? ""), key === "hotelAddress" ? 500 : 200);
@@ -80,7 +83,11 @@ function cleanDetails(input: BookingDetails | undefined): BookingDetails {
   for (const key of ["checkIn", "checkOut", "payBy"] as const) {
     if (out[key] && !(key === "payBy" ? isISODate(out[key]) : validStayDate(out[key]))) throw new UserError("Pick valid dates in the booking details.");
   }
-  if (out.checkIn && out.checkOut && out.checkOut <= out.checkIn) {
+  // A trip can start and end on the same day; a stay is at least a night.
+  if (transportOnly && out.checkIn && out.checkOut && out.checkOut < out.checkIn) {
+    throw new UserError("To must be on or after From.");
+  }
+  if (!transportOnly && out.checkIn && out.checkOut && out.checkOut <= out.checkIn) {
     throw new UserError("Check-out must be after check-in.");
   }
   const members = cleanMembers(out.members);
@@ -158,7 +165,11 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
       : [];
     const roomLabel = new Map(rooms.map((r) => [r.id, [r.name, r.hotel, r.city].filter(Boolean).join(", ")]));
 
-    const details = cleanDetails(input.details);
+    const transportOnly = Boolean(input.transportOnly);
+    if (transportOnly && input.lines.some((l) => l.kind === "room")) {
+      throw new UserError("A transport-only bill has no rooms. Remove the rooms, or turn off Transport only.");
+    }
+    const details = cleanDetails(input.details, transportOnly);
     const lines = input.lines.map((line, index) => {
       const quantity = Number(line.quantity);
       // Rounded to paise first, so the rate printed times the quantity is the amount printed.
@@ -196,6 +207,27 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
           rate,
           discountedRate: discounted > 0 ? discounted : null,
           amount: round2(stayNights * quantity * (discounted > 0 ? discounted : rate)),
+        };
+      }
+      if (line.kind === "transport") {
+        // The vehicle, then the trip on the next line when one is typed.
+        const [vehicle = "", ...trip] = text(line.description, 1000).split("\n");
+        if (!vehicle.trim()) throw new UserError(`${where}: type the vehicle.`);
+        if (!Number.isInteger(quantity) || quantity < 1) throw new UserError(`${where}: vehicles must be a whole number, 1 or more.`);
+        if (quantity > 1000) throw new UserError(`${where}: the number of vehicles is too large. Check it.`);
+        const days = Number(line.nights);
+        if (!Number.isInteger(days) || days < 1 || days > 365) throw new UserError(`${where}: days must be a whole number, 1 or more.`);
+        return {
+          position: index,
+          kind: "transport" as const,
+          roomTypeId: null,
+          description: [vehicle.trim(), trip.join(" ").trim()].filter(Boolean).join("\n"),
+          checkIn: null,
+          nights: days,
+          quantity,
+          rate,
+          discountedRate: null,
+          amount: round2(quantity * days * rate),
         };
       }
       const description = text(line.description, 1000);
@@ -310,7 +342,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
         isSale: format.countsAsSale,
         // The bill keeps the client's details as typed for it.
         data: {
-          taxPercent, notes: text(input.notes), discount, discountPercent, discountFirst: true, roundOff, details, billTo, showGstin: Boolean(input.showGstin), schedule,
+          taxPercent, notes: text(input.notes), discount, discountPercent, discountFirst: true, roundOff, details, billTo, showGstin: Boolean(input.showGstin), schedule, transportOnly,
           // Keep the choice on drafts even if a custom stay happens to match the booking.
           customRoomPositions: finalise ? undefined : input.lines.flatMap((l, i) => l.kind === "room" && l.customDates ? [i] : []),
         },

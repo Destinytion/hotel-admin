@@ -11,7 +11,13 @@ import {
   isBookingConfirmation,
   layoutWords,
   daysShown,
+  chargeLines,
   confirmationLine,
+  detailsHeading,
+  printsCharges,
+  TRANSPORT_HEADING,
+  transportColumns,
+  transportLines,
   discountColumn,
   discountedRateOf,
   paymentsReceived,
@@ -140,7 +146,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   const rows = detailRows(doc);
   if (rows.length || (quote && details.eventName)) {
     blocks.push(
-      para(quote && details.eventName ? `Booking Details – ${details.eventName}` : "Booking Details", { bold: true, size: 10, color: accent, after: 80 }),
+      para(detailsHeading(doc), { bold: true, size: 10, color: accent, after: 80 }),
     );
   }
   if (rows.some(([, value]) => value.length > 110)) {
@@ -166,10 +172,11 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     );
   }
 
-  // Items.
-  blocks.push(para(words.charges, { bold: true, size: 10, color: accent, after: 80 }));
+  // Items: rooms and anything else, then transport in a table of its own.
+  const itemsTable = (heading: string, columns: ReturnType<typeof itemColumns>, items: BillDoc["lines"], withDisc: boolean) => {
+  blocks.push(para(heading, { bold: true, size: 10, color: accent, after: 80 }));
   // A room discount adds a column after the rate: "Discount for <event>".
-  const discCol = discountColumn(doc);
+  const discCol = withDisc ? discountColumn(doc) : null;
   const discHead = discCol ? [`${discCol} (₹)`] : [];
   const widths = discCol
     ? rateCol
@@ -179,12 +186,12 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
       ? [4100, 1720, 1320, 1320, 1718]
       : [700, 3500, 1300, 1300, 1660, 1718];
   const head = rateCol
-    ? [cols.item, cols.rate, ...discHead, cols.qty, cols.days, cols.amount]
-    : ["S. No", cols.item, cols.qty, cols.days, cols.rate, ...discHead, cols.amount];
+    ? [columns.item, columns.rate, ...discHead, columns.qty, columns.days, columns.amount]
+    : ["S. No", columns.item, columns.qty, columns.days, columns.rate, ...discHead, columns.amount];
   const headerRow = head.map((h, i) =>
     cell([para(h, { bold: true, size: 8, color: white, align: i >= (rateCol ? 1 : 2) ? "right" : "left" })], widths[i], { shade: ink, padding: 100 }),
   );
-  const itemRows = doc.lines.map((l, i) => {
+  const itemRows = items.map((l, i) => {
     const d = splitDescription(l);
     const item = [para(d.name, { bold: true }), ...(d.details ? [para(d.details, { color: muted })] : []), ...(d.stay ? [para(d.stay, { color: muted })] : [])];
     const num = (v: string, bold = false) => [para(v, { align: "right", bold })];
@@ -195,6 +202,9 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
     return cells.map((c, j) => cell(c, widths[j], { borders: "bottom", borderColor: line, shade: i % 2 ? stripe : undefined, padding: 95 }));
   });
   blocks.push(table(widths, [headerRow, ...itemRows], { header: true }), gap(160));
+  };
+  if (printsCharges(doc)) itemsTable(words.charges, cols, chargeLines(doc), true);
+  if (transportLines(doc).length) itemsTable(TRANSPORT_HEADING, transportColumns(layout), transportLines(doc), false);
 
   // GST table on the GST bill.
   if (layout === "gst") {

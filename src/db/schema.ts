@@ -443,7 +443,8 @@ export const bills = pgTable(
   ],
 );
 
-export const billLineKind = pgEnum("bill_line_kind", ["room", "other"]);
+// "transport": a vehicle hired for the trip, printed in its own Transportation Charges table.
+export const billLineKind = pgEnum("bill_line_kind", ["room", "other", "transport"]);
 
 export const billLines = pgTable(
   "bill_lines",

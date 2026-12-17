@@ -15,7 +15,13 @@ import {
   isBookingConfirmation,
   layoutWords,
   daysShown,
+  chargeLines,
   confirmationLine,
+  detailsHeading,
+  printsCharges,
+  TRANSPORT_HEADING,
+  transportColumns,
+  transportLines,
   discountColumn,
   discountedRateOf,
   paymentsReceived,
@@ -91,6 +97,69 @@ export function BillPaper({ data }: { data: PaperData }) {
   const discHead = discCol ? <th data-discount-column className="w-20 px-1.5 py-2 text-right font-semibold">{`${discCol} (₹)`}</th> : null;
   const discCell = (l: BillDoc["lines"][number]) =>
     discCol ? <td className="px-1.5 py-2 text-right font-semibold">{discountedRateOf(l) === null ? "–" : inr(discountedRateOf(l)!)}</td> : null;
+
+  const itemsTable = (
+    heading: string,
+    head: ReturnType<typeof itemColumns>,
+    items: BillDoc["lines"],
+    disc: string | null,
+    name: string,
+  ) => {
+    const dh = disc ? discHead : null;
+    const dc = (l: BillDoc["lines"][number]) => (disc ? discCell(l) : null);
+    return (
+      <section className="mt-4" data-items={name}>
+        <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
+          {heading}
+        </h3>
+        <table className={`${styles.charges} w-full border-collapse tabular-nums`}>
+          <thead>
+            <tr data-bill-on-dark className="bg-paper-ink text-left text-[9.5px]">
+              {rateCol ? null : <th className="w-8 px-1.5 py-2 font-semibold">S. No</th>}
+              <th className="px-1.5 py-2 font-semibold">{head.item}</th>
+              {rateCol ? <th className="w-16 px-1.5 py-2 text-right font-semibold">{head.rate}</th> : null}
+              {rateCol ? dh : null}
+              <th className="w-12 px-1.5 py-2 text-right font-semibold">{head.qty}</th>
+              <th className="w-12 px-1.5 py-2 text-right font-semibold">{head.days}</th>
+              {rateCol ? null : <th className="w-16 px-1.5 py-2 text-right font-semibold">{head.rate}</th>}
+              {rateCol ? null : dh}
+              <th className="w-20 px-1.5 py-2 text-right font-semibold">{head.amount}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.length === 0 ? (
+              <tr>
+                <td colSpan={disc ? 7 : 6} className="border-b border-paper-line px-1.5 py-3 text-paper-muted">
+                  No items yet
+                </td>
+              </tr>
+            ) : (
+              items.map((l, i) => {
+                const d = splitDescription(l);
+                return (
+                  <tr key={l.key} className="break-inside-avoid border-b border-paper-line align-top even:bg-(--bill-stripe)">
+                    {rateCol ? null : <td className="px-1.5 py-2 text-paper-muted">{i + 1}</td>}
+                    <td className="px-1.5 py-2">
+                      <p className="font-medium">{d.name}</p>
+                      {d.details ? <p className="whitespace-pre-line text-paper-muted">{d.details}</p> : null}
+                      {d.stay ? <p className="text-paper-muted">{d.stay}</p> : null}
+                    </td>
+                    {rateCol ? <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td> : null}
+                    {rateCol ? dc(l) : null}
+                    <td className="px-1.5 py-2 text-right">{l.quantity}</td>
+                    <td className="px-1.5 py-2 text-right">{daysShown(l)}</td>
+                    {rateCol ? null : <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td>}
+                    {rateCol ? null : dc(l)}
+                    <td className="px-1.5 py-2 text-right font-medium">{inr(l.amount)}</td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </section>
+    );
+  };
 
   const meta: [string, string][] = rateCol
     ? [
@@ -202,7 +271,7 @@ export function BillPaper({ data }: { data: PaperData }) {
       {rows.length || (quote && details.eventName) ? (
         <section className="mt-4">
           <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
-            {quote && details.eventName ? `Booking Details – ${details.eventName}` : "Booking Details"}
+            {detailsHeading(data)}
           </h3>
           <dl className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5 rounded-md border border-paper-line bg-(--bill-panel) px-3 py-2.5 ${wideBooking ? "" : "sm:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] a4:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]"}`}>
             {rows.map(([label, value]) => (
@@ -215,57 +284,9 @@ export function BillPaper({ data }: { data: PaperData }) {
         </section>
       ) : null}
 
-      {/* Items */}
-      <section className="mt-4">
-        <h3 className="mb-1.5 text-[11px] font-semibold" style={{ color: accent }}>
-          {words.charges}
-        </h3>
-        <table className={`${styles.charges} w-full border-collapse tabular-nums`}>
-          <thead>
-            <tr data-bill-on-dark className="bg-paper-ink text-left text-[9.5px]">
-              {rateCol ? null : <th className="w-8 px-1.5 py-2 font-semibold">S. No</th>}
-              <th className="px-1.5 py-2 font-semibold">{cols.item}</th>
-              {rateCol ? <th className="w-16 px-1.5 py-2 text-right font-semibold">{cols.rate}</th> : null}
-              {rateCol ? discHead : null}
-              <th className="w-12 px-1.5 py-2 text-right font-semibold">{cols.qty}</th>
-              <th className="w-12 px-1.5 py-2 text-right font-semibold">{cols.days}</th>
-              {rateCol ? null : <th className="w-16 px-1.5 py-2 text-right font-semibold">{cols.rate}</th>}
-              {rateCol ? null : discHead}
-              <th className="w-20 px-1.5 py-2 text-right font-semibold">{cols.amount}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.lines.length === 0 ? (
-              <tr>
-                <td colSpan={discCol ? 7 : 6} className="border-b border-paper-line px-1.5 py-3 text-paper-muted">
-                  No items yet
-                </td>
-              </tr>
-            ) : (
-              data.lines.map((l, i) => {
-                const d = splitDescription(l);
-                return (
-                  <tr key={l.key} className="break-inside-avoid border-b border-paper-line align-top even:bg-(--bill-stripe)">
-                    {rateCol ? null : <td className="px-1.5 py-2 text-paper-muted">{i + 1}</td>}
-                    <td className="px-1.5 py-2">
-                      <p className="font-medium">{d.name}</p>
-                      {d.details ? <p className="whitespace-pre-line text-paper-muted">{d.details}</p> : null}
-                      {d.stay ? <p className="text-paper-muted">{d.stay}</p> : null}
-                    </td>
-                    {rateCol ? <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td> : null}
-                    {rateCol ? discCell(l) : null}
-                    <td className="px-1.5 py-2 text-right">{l.quantity}</td>
-                    <td className="px-1.5 py-2 text-right">{daysShown(l)}</td>
-                    {rateCol ? null : <td className="px-1.5 py-2 text-right">{inr(l.rate)}</td>}
-                    {rateCol ? null : discCell(l)}
-                    <td className="px-1.5 py-2 text-right font-medium">{inr(l.amount)}</td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </section>
+      {/* Items: rooms and anything else, then transport in its own table */}
+      {printsCharges(data) ? itemsTable(words.charges, cols, chargeLines(data), discCol, "charges") : null}
+      {transportLines(data).length ? itemsTable(TRANSPORT_HEADING, transportColumns(layout), transportLines(data), null, "transport") : null}
 
       {/* GST table and totals */}
       <section className="mt-4 grid break-inside-avoid gap-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] a4:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] sm:items-start a4:items-start">

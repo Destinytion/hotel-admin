@@ -71,7 +71,7 @@ export async function loadBillDoc(
     taken = taken.slice(0, at + 1);
   }
   const payments: DocPayment[] = taken.map((p) => ({ paidOn: p.paidOn, mode: p.mode, reference: p.reference, amount: Number(p.amount) }));
-  const data = (bill.data ?? {}) as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; discountFirst?: boolean; roundOff?: number; billTo?: Partial<DocClient>; showGstin?: boolean; revisedBy?: string };
+  const data = (bill.data ?? {}) as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; discountFirst?: boolean; roundOff?: number; billTo?: Partial<DocClient>; showGstin?: boolean; revisedBy?: string; transportOnly?: boolean };
   // A finalised bill has its snapshot; a draft has the client as typed on it.
   const snap = (bill.snapshot ?? (data.billTo?.name ? { client: data.billTo } : null)) as Snapshot;
 
@@ -131,6 +131,7 @@ export async function loadBillDoc(
     discountFirst: Boolean(data.discountFirst),
     roundOff: Number(data.roundOff ?? 0),
     showGstin: Boolean(data.showGstin),
+    transportOnly: Boolean(data.transportOnly),
     total: Number(bill.total),
     // The letter's "Below is the Quotation…" reads "Below is the confirmation…" once the booking is confirmed.
     notes: confirmed ? (data.notes ?? "").replace(/\bthe quotation\b/gi, "the confirmation") : (data.notes ?? ""),

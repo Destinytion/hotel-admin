@@ -294,7 +294,8 @@ export type DocClient = {
 
 export type DocLine = {
   key: string | number;
-  kind: "room" | "other";
+  /** "transport" is a vehicle hired for the trip: it prints in its own Transportation Charges table. */
+  kind: "room" | "other" | "transport";
   description: string;
   checkIn: string;
   /** Nights for a room, days for any other item. */
@@ -361,7 +362,59 @@ export type BillDoc = {
   confirmationNo?: number | null;
   /** The date of the payment this confirmation is for. */
   confirmedOn?: string;
+  /**
+   * A bill for transport alone: no rooms and no hotel. Its booking details
+   * are the trip's (From, To, Members). It keeps its normal number and title.
+   */
+  transportOnly?: boolean;
 };
+
+/*
+  Transport. Vehicles hired for the trip are typed as their own charges (the
+  vehicle, the trip, how many vehicles, days and the rate per day) and print in
+  a table of their own, "Transportation Charges", under the rooms. One GST
+  rate covers the whole bill, as before.
+*/
+export const TRANSPORT_HEADING = "Transportation Charges";
+
+export const isTransport = (l: Pick<DocLine, "kind">) => l.kind === "transport";
+
+/** The lines of the main charges table: rooms and other items, not transport. */
+export const chargeLines = (doc: Pick<BillDoc, "lines">) => doc.lines.filter((l) => !isTransport(l));
+
+/** The lines of the Transportation Charges table. */
+export const transportLines = (doc: Pick<BillDoc, "lines">) => doc.lines.filter(isTransport);
+
+/** Whether the main charges table prints: when it has lines, or when there is no transport either (it then says "No items yet"). */
+export const printsCharges = (doc: Pick<BillDoc, "lines">) => chargeLines(doc).length > 0 || transportLines(doc).length === 0;
+
+/** Column headings of the Transportation Charges table, in the same order as the layout's own table. */
+export function transportColumns(layout: Layout) {
+  return { item: "Vehicle / Trip", qty: "Vehicles", days: "No. of Days", rate: rateFirst(layout) ? "Rate per Day (₹)" : "Rate/Day (₹)", amount: layout === "proforma" ? "Total (₹)" : "Amount (₹)" };
+}
+
+/**
+ * The two parts of the subtotal, when a bill has both rooms (or items) and
+ * transport: "Accommodation" and "Transportation", printed above it. Null
+ * when it has only one of them.
+ */
+export function chargeSplit(lines: Pick<DocLine, "kind" | "amount">[]) {
+  const transport = lines.filter(isTransport);
+  const rest = lines.filter((l) => !isTransport(l));
+  if (!transport.length || !rest.length) return null;
+  const sum = (ls: typeof lines) => round2(ls.reduce((s, l) => s + l.amount, 0));
+  return [
+    { label: rest.some((l) => l.kind === "room") ? "Accommodation" : "Other charges", value: sum(rest) },
+    { label: "Transportation", value: sum(transport) },
+  ];
+}
+
+/** The heading of the booking details box: a transport-only bill has a trip, not a stay. */
+export function detailsHeading(doc: Pick<BillDoc, "layout" | "details" | "transportOnly">) {
+  const head = doc.transportOnly ? "Trip Details" : "Booking Details";
+  const event = doc.details.eventName.trim();
+  return doc.layout === "quotation" && event ? `${head} – ${event}` : head;
+}
 
 /**
  * The heading of the discounted-rate column, in full: "Discount for Baja 2027"
@@ -442,7 +495,7 @@ export function splitDescription(line: DocLine) {
 }
 
 /** Days to print for a line: always for a room; for anything else only when it is charged per day. */
-export const daysShown = (line: DocLine) => (line.nights > 1 || (line.kind === "room" && line.nights === 1) ? String(line.nights) : "-");
+export const daysShown = (line: DocLine) => (line.nights > 1 || (line.kind !== "other" && line.nights === 1) ? String(line.nights) : "-");
 
 /** "GSTIN: 23AERPU4151P1ZR", unless the number is already written with its label. */
 export function gstinLine(value: string) {
@@ -471,6 +524,15 @@ export function detailRows(doc: BillDoc): [string, string][] {
   // Bills saved before rooms and facilities came from the charges keep what was typed for them.
   const typed = Boolean(d.rooms.trim() || d.occupancy.trim() || d.mealPlan.trim() || d.transport.trim());
   const fromLines = stayFromLines(doc.lines);
+  if (doc.transportOnly) {
+    const trip: [string, string][] = [
+      ["From", d.checkIn ? fmtDateLong(d.checkIn) : ""],
+      ["To", d.checkOut ? fmtDateLong(d.checkOut) : ""],
+      ["Members", d.members],
+      ["Includes", fromLines.extras],
+    ];
+    return trip.filter(([, v]) => v.trim() !== "");
+  }
   const rows: [string, string, boolean][] = [
     ["Hotel name", d.hotelName, has("hotelName")],
     ["Hotel address", d.hotelAddress, has("hotelAddress")],
@@ -492,7 +554,10 @@ export function detailRows(doc: BillDoc): [string, string][] {
 export function totalRows(doc: BillDoc): { label: string; value: number; strong?: boolean }[] {
   const quote = doc.layout === "quotation";
   // The quotation's cost summary words it as the user's format does.
-  const rows: { label: string; value: number; strong?: boolean }[] = [{ label: quote ? "Amount" : "Subtotal", value: doc.subtotal }];
+  const rows: { label: string; value: number; strong?: boolean }[] = [
+    ...(chargeSplit(doc.lines) ?? []),
+    { label: quote ? "Amount" : "Subtotal", value: doc.subtotal },
+  ];
   const discountRow = { label: doc.discountPercent ? `Discount (${doc.discountPercent}%)` : "Discount", value: -doc.discount };
   // Taken off before GST: the discount, then what GST is charged on.
   const taxed = doc.layout === "gst" || doc.taxPercent > 0;
@@ -561,7 +626,7 @@ export const STAY_TIMES_NOTE = "Standard check-in time is 12:00 PM & check-out t
 
 export type FixedNotes = { heading: string; points: string[]; lines: string[]; closing: string };
 
-type NotedDoc = Pick<BillDoc, "layout" | "details" | "schedule" | "paid" | "cancelled" | "stayTimes">;
+type NotedDoc = Pick<BillDoc, "layout" | "details" | "schedule" | "paid" | "cancelled" | "stayTimes" | "transportOnly">;
 
 /**
  * When the 2nd instalment is due: from the payment schedule. A proforma made
@@ -588,15 +653,17 @@ export function fixedNotes(doc: NotedDoc): FixedNotes | null {
   if (!proforma && !isBookingConfirmation(doc)) return null;
   const due = secondDue(doc);
   // "Double Occupancy" typed in full is not printed as "Double Occupancy Occupancy".
-  const occupancy = doc.details.rateOccupancy.trim().replace(/\s*occupancy$/i, "");
-  const hotel = doc.details.hotelName.trim();
+  // A transport-only document has no rooms, hotel or check-in: those points are left out.
+  const trip = Boolean(doc.transportOnly);
+  const occupancy = trip ? "" : doc.details.rateOccupancy.trim().replace(/\s*occupancy$/i, "");
+  const hotel = trip ? "" : doc.details.hotelName.trim();
   return {
     heading,
     points: [
       due ? `2nd Installment should be paid ${due} or else the booking will be placed on hold.` : "",
-      "Full payment should be paid at the time of check-in.",
+      trip ? "Full payment should be paid before the trip starts." : "Full payment should be paid at the time of check-in.",
       occupancy ? `The rates are per room, on ${occupancy} occupancy.` : "",
-      doc.stayTimes ? STAY_TIMES_NOTE : "",
+      doc.stayTimes && !trip ? STAY_TIMES_NOTE : "",
       REFUND_NOTE,
     ].filter(Boolean),
     lines: proforma ? [DISPUTES_NOTE] : [],

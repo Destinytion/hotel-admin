@@ -181,7 +181,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
         .from(schema.billLines)
         .where(eq(schema.billLines.billId, bill.id))
         .orderBy(asc(schema.billLines.position));
-      const data = bill.data as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; showGstin?: boolean; customRoomPositions?: number[] };
+      const data = bill.data as { taxPercent?: number; notes?: string; discount?: number; discountPercent?: number | null; showGstin?: boolean; customRoomPositions?: number[]; transportOnly?: boolean };
       const details = readDetails(bill.data);
       const availability: Record<number, StayAvailability> = {};
       // The booking this was made from holds these same rooms: they are not counted against it.
@@ -228,6 +228,7 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
         notes: data.notes ?? "",
         details,
         schedule: readSchedule(bill.data),
+        transportOnly: Boolean(data.transportOnly),
         replacesNumber: replacing?.number ?? null,
         lines: lines.map((l, i) => {
           // A room's first line names it; the lines after are its sharing and meals.
@@ -239,8 +240,9 @@ async function GeneratorContent({ searchParams }: { searchParams: SearchParams }
             // With inventory off on bills, a room once picked from stock opens as typed, with its name.
             manual: l.kind === "room" && (!l.roomTypeId || !fromInventory),
             roomTypeId: fromInventory ? (l.roomTypeId ?? "") : "",
-            description: l.kind === "other" ? l.description : l.roomTypeId && fromInventory ? "" : name,
-            extra: l.kind === "room" ? rest.join(" ").trim() : "",
+            // A vehicle's first line is the vehicle; the next is its trip.
+            description: l.kind === "other" ? l.description : l.kind === "transport" ? name : l.roomTypeId && fromInventory ? "" : name,
+            extra: l.kind === "other" ? "" : rest.join(" ").trim(),
             checkIn: l.checkIn ?? "",
             nights: l.nights ?? (l.kind === "room" ? 0 : 1),
             customDates: data.customRoomPositions?.includes(l.position) || undefined,

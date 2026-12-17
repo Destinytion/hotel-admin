@@ -9,6 +9,7 @@
 //   7. Save pressed twice records one payment
 //   8. a total with paise is rounded to the nearest rupee
 //   9. a proforma is made with instalments, named by their place
+//  10. transport: its own table, and a bill for transport alone
 //
 // No browser: it signs in and sends the same saves the screens send, then reads
 // the pages and the database. Run against a throwaway database with the seeded
@@ -92,7 +93,7 @@ async function issueDraft(id, change = {}) {
   return call("saveBill", [
     {
       id, version: b.version, companyId: b.company_id, formatId: b.format_id, clientId: b.client_id,
-      billTo: d.billTo, billDate: today, taxPercent: d.taxPercent ?? 0, discount: d.discount ?? 0, notes: d.notes ?? "", details: d.details, schedule: [],
+      billTo: d.billTo, billDate: today, taxPercent: d.taxPercent ?? 0, discount: d.discount ?? 0, notes: d.notes ?? "", details: d.details, schedule: [], transportOnly: Boolean(d.transportOnly),
       lines: lines.map((l) => ({ kind: l.kind, manual: true, roomTypeId: "", description: l.description, checkIn: addDays(today, 20), nights: l.nights ?? 1, quantity: l.quantity, rate: l.rate })),
       ...change,
     },
@@ -387,6 +388,70 @@ try {
     const inv = await copy(p.data.id, "gst");
     const gi = await issueDraft(inv.data.id);
     record("the GST bill made from it has no instalments, and takes the 10,000", gi.ok && (await saved(inv.data.id)).s.length === 0 && (await paidOn(inv.data.id)) === 10000, gi);
+  }
+
+  section("10. Transport: its own table, and a bill for transport alone");
+  {
+    const trip = { ...details, checkIn: addDays(today, 30), checkOut: addDays(today, 33), members: "31" };
+    const innova = { kind: "transport", roomTypeId: "", description: "Innova Crysta\nAirport pick-up and drop", checkIn: "", nights: 3, quantity: 2, rate: 3500 };
+    const tempo = { kind: "transport", roomTypeId: "", description: "Tempo Traveller, 17 seater\nLocal sightseeing", checkIn: "", nights: 2, quantity: 1, rate: 6000 };
+    const deluxe = { kind: "room", manual: true, roomTypeId: "", description: "Deluxe Room\nTriple sharing", checkIn: trip.checkIn, nights: 3, quantity: 10, rate: 2000 };
+    const save = (layout, name, lines, extra = {}, finalise = true) =>
+      call("saveBill", [{ companyId: company.id, formatId: fmt[layout], billTo: person(name), billDate: today, taxPercent: 5, notes: "", details: trip, lines, ...extra }, finalise]);
+    const raw = async (path) => (await fetch(BASE + path, { headers: { Cookie: cookie } })).text();
+
+    // Rooms and transport on one GST bill.
+    const both = await save("gst", "Transport College", [deluxe, innova, tempo]);
+    const [bothRow] = both.ok ? await q("select total::float8 as total, subtotal::float8 as subtotal from bills where id = $1", [both.data.id]) : [{}];
+    record("a bill with rooms and transport: 60,000 + 33,000 + 5% GST = 97,650", both.ok && bothRow.subtotal === 93000 && bothRow.total === 97650, [both, bothRow]);
+    const kinds = both.ok ? await q("select kind, description, nights, quantity::float8 as q, amount::float8 as a from bill_lines where bill_id = $1 order by position", [both.data.id]) : [];
+    record("the vehicles are saved as transport, with their trip and days", kinds.map((l) => l.kind).join(",") === "room,transport,transport" && kinds[1].description === "Innova Crysta\nAirport pick-up and drop" && kinds[1].nights === 3 && kinds[1].a === 21000, kinds);
+    const shown = both.ok ? await page(`/bills/${both.data.id}`) : "";
+    record("the bill prints Transportation Charges in a table of its own", /Accommodation & Charges.{0,400}Deluxe Room/.test(shown) && /Transportation Charges S\. No Vehicle \/ Trip.{0,120}Innova Crysta Airport pick-up and drop 2 3 ₹3,500 ₹21,000/.test(shown), (shown.match(/Transportation Charges.{0,200}/) ?? [""])[0]);
+    record("the rooms table no longer lists the vehicles", !/Accommodation & Charges((?!Transportation Charges).)*Innova/.test(shown));
+    record("the totals show Accommodation 60,000 and Transportation 33,000", /Accommodation ₹60,000 Transportation ₹33,000 Subtotal ₹93,000/.test(shown), (shown.match(/Accommodation ₹.{0,120}/) ?? [""])[0]);
+    record("Booking Details stay as they are, with the hotel's check-in", /Booking Details/.test(shown) && !/Trip Details/.test(shown));
+    const pdf = await fetch(`${BASE}/api/bills/${both.data.id}`, { headers: { Cookie: cookie } });
+    const docx = await fetch(`${BASE}/api/bills/${both.data.id}?as=docx`, { headers: { Cookie: cookie } });
+    record("it downloads as PDF and Word", pdf.status === 200 && docx.status === 200, [pdf.status, docx.status]);
+
+    // Transport alone.
+    const only = await save("gst", "Transport College", [innova, tempo], { transportOnly: true });
+    const onlyShown = only.ok ? await page(`/bills/${only.data.id}`) : "";
+    const [onlyRow] = only.ok ? await q("select number, total::float8 as total, data->>'transportOnly' as t from bills where id = $1", [only.data.id]) : [{}];
+    record("a transport-only bill is issued with a normal invoice number", only.ok && /^DHE\//.test(onlyRow.number ?? "") && onlyRow.t === "true" && onlyRow.total === 34650, [only, onlyRow]);
+    record("it prints Trip Details (From, To, Members), not the hotel", /Trip Details From .{5,20} To .{5,20} Members 31/.test(onlyShown) && !/Booking Details|Hotel name|Check-in date/.test(onlyShown), (onlyShown.match(/Trip Details.{0,120}/) ?? [""])[0]);
+    record("it has only the transport table", /Transportation Charges/.test(onlyShown) && !/Accommodation & Charges|No items yet/.test(onlyShown));
+    record("no Accommodation line in its totals", /Subtotal ₹33,000/.test(onlyShown) && !/Accommodation ₹/.test(onlyShown));
+    const onlyPdf = await fetch(`${BASE}/api/bills/${only.data.id}`, { headers: { Cookie: cookie } });
+    const onlyDocx = await fetch(`${BASE}/api/bills/${only.data.id}?as=docx`, { headers: { Cookie: cookie } });
+    record("it downloads as PDF and Word", onlyPdf.status === 200 && onlyDocx.status === 200, [onlyPdf.status, onlyDocx.status]);
+
+    const withRoom = await save("gst", "Transport College", [deluxe, innova], { transportOnly: true });
+    record("a transport-only bill with a room is refused", !withRoom.ok && /transport-only bill has no rooms/.test(withRoom.error), withRoom);
+    const sameDay = await save("non-gst", "Transport College", [{ ...innova, nights: 1 }], { transportOnly: true, details: { ...trip, checkOut: trip.checkIn } });
+    record("a one-day trip (From and To the same day) is fine", sameDay.ok, sameDay);
+    const stay = await save("non-gst", "Transport College", [deluxe], { details: { ...trip, checkOut: trip.checkIn } });
+    record("a stay still needs check-out after check-in", !stay.ok && /Check-out must be after check-in/.test(stay.error), stay);
+    const noVehicle = await save("gst", "Transport College", [{ ...innova, description: "" }]);
+    record("a vehicle must be named", !noVehicle.ok && /type the vehicle/.test(noVehicle.error), noVehicle);
+    const half = await save("gst", "Transport College", [{ ...innova, quantity: 1.5 }]);
+    record("vehicles are whole numbers", !half.ok && /vehicles must be a whole number/.test(half.error), half);
+
+    // A proforma for transport alone, then its GST bill.
+    const pf = await save("proforma", "Transport College", [innova], { transportOnly: true, details: { ...trip, rateOccupancy: "Double", hotelName: "Hotel X" } });
+    const pfShown = pf.ok ? await page(`/bills/${pf.data.id}`) : "";
+    const pfNotes = (pfShown.match(/Important Notes.{0,500}/) ?? [""])[0];
+    record("a transport-only proforma's notes say nothing of rooms, the hotel or check-in", pf.ok && /before the trip starts/.test(pfNotes) && !/check-in|occupancy|Hotel X/.test(pfNotes), pfNotes);
+    const inv = pf.ok ? await copy(pf.data.id, "gst") : { ok: false };
+    const gi = inv.ok ? await issueDraft(inv.data.id) : inv;
+    const giRow = gi.ok ? (await q("select data->>'transportOnly' as t, (select count(*)::int from bill_lines where bill_id = $1 and kind = 'transport') as n from bills where id = $1", [inv.data.id]))[0] : {};
+    record("the GST bill made from it is transport-only too, with its vehicle", gi.ok && giRow.t === "true" && giRow.n === 1, [gi, giRow]);
+
+    // A draft reopens with its transport.
+    const draft = await save("quotation", "Transport College", [innova], { transportOnly: true }, false);
+    const form = draft.ok ? await raw(`/bill-generator?bill=${draft.data.id}`) : "";
+    record("a transport-only draft reopens with its vehicle and trip, and From and To", /value="Innova Crysta"/.test(form) && /value="Airport pick-up and drop"/.test(form) && /aria-checked="true"/.test(form) && />From</.test(form), form.length);
   }
 } catch (error) {
   failed++;

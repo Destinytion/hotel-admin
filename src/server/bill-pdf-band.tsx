@@ -16,12 +16,17 @@ import {
   showsClientGstin,
   showsCompanyGstin,
   splitDescription,
+  chargeLines,
+  printsCharges,
+  transportLines,
   teamAboveClient,
   totalRows,
   type BillDoc,
 } from "@/lib/bill-document";
 import {
   bandColumns,
+  bandStayHeading,
+  bandTransportColumns,
   bandDetailRows,
   bandInstalment,
   bandMeta,
@@ -88,6 +93,43 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
   const contact = [company.address, company.phone, company.email].filter((v) => v.trim()).join("  ·  ");
   const team = teamAboveClient(layout, details);
 
+  const itemsTable = (heading: string, columns: typeof cols, items: BillDoc["lines"]) => (
+    <>
+      <Heading>{heading}</Heading>
+      {/* The headings repeat only on the pages the table runs onto, not on a later page of notes. */}
+      <View>
+        <View fixed style={[s.row, s.th]}>
+          {columns.map((c) => (
+            <Text key={c.key} style={[s.cell, { width: `${c.width}%` }, c.right ? s.right : {}]}>
+              {c.label}
+            </Text>
+          ))}
+        </View>
+        {items.map((l, i) => {
+          const d = splitDescription(l);
+          const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
+          return (
+            <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]} wrap={false}>
+              {columns.map((c) =>
+                c.key === "item" ? (
+                  <View key={c.key} style={[s.cell, { width: `${c.width}%` }]}>
+                    <Text>{d.name}</Text>
+                    {d.details ? <Text style={[s.muted, { fontSize: 8 }]}>{d.details}</Text> : null}
+                    {d.stay ? <Text style={[s.muted, { fontSize: 8 }]}>{d.stay}</Text> : null}
+                  </View>
+                ) : (
+                  <Text key={c.key} style={[s.cell, { width: `${c.width}%` }, c.right ? s.right : s.muted]}>
+                    {value[c.key]}
+                  </Text>
+                ),
+              )}
+            </View>
+          );
+        })}
+      </View>
+    </>
+  );
+
   return (
     <Document title={`${doc.title} ${doc.number ?? ""}`.trim()} author={company.name} creator={company.name} producer={company.name}>
       <Page size="A4" style={s.page}>
@@ -149,7 +191,7 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
           </View>
           {rows.length || (quote && details.eventName) ? (
             <View style={{ flex: 1, borderLeftWidth: 2, borderLeftColor: LINE, paddingLeft: 12 }}>
-              <Text style={s.kicker}>{quote && details.eventName ? `${W.stay} · ${details.eventName}` : W.stay}</Text>
+              <Text style={s.kicker}>{quote && details.eventName ? `${bandStayHeading(doc)} · ${details.eventName}` : bandStayHeading(doc)}</Text>
               {rows.map(([label, value]) => (
                 <View key={label} style={[s.row, { paddingVertical: 1 }]}>
                   <Text style={[s.muted, { width: 70 }]}>{label}</Text>
@@ -163,39 +205,9 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
         {/* A quotation's letter, as typed. */}
         {quote && doc.notes ? <Text style={{ marginTop: 12 }}>{doc.notes}</Text> : null}
 
-        {/* Charges */}
-        <Heading>{W.charges}</Heading>
-        {/* The headings repeat only on the pages the table runs onto, not on a later page of notes. */}
-        <View>
-        <View fixed style={[s.row, s.th]}>
-          {cols.map((c) => (
-            <Text key={c.key} style={[s.cell, { width: `${c.width}%` }, c.right ? s.right : {}]}>
-              {c.label}
-            </Text>
-          ))}
-        </View>
-        {doc.lines.map((l, i) => {
-          const d = splitDescription(l);
-          const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
-          return (
-            <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE }]} wrap={false}>
-              {cols.map((c) =>
-                c.key === "item" ? (
-                  <View key={c.key} style={[s.cell, { width: `${c.width}%` }]}>
-                    <Text>{d.name}</Text>
-                    {d.details ? <Text style={[s.muted, { fontSize: 8 }]}>{d.details}</Text> : null}
-                    {d.stay ? <Text style={[s.muted, { fontSize: 8 }]}>{d.stay}</Text> : null}
-                  </View>
-                ) : (
-                  <Text key={c.key} style={[s.cell, { width: `${c.width}%` }, c.right ? s.right : s.muted]}>
-                    {value[c.key]}
-                  </Text>
-                ),
-              )}
-            </View>
-          );
-        })}
-        </View>
+        {/* Charges: rooms and anything else, then transport in a table of its own */}
+        {printsCharges(doc) ? itemsTable(W.charges, cols, chargeLines(doc)) : null}
+        {transportLines(doc).length ? itemsTable("Transport", bandTransportColumns(layout), transportLines(doc)) : null}
 
         {/* GST table, totals and the amount in words, kept together. */}
         <View wrap={false}>

@@ -27,6 +27,7 @@ import {
   OLD_QUOTATION_NOTE,
   QUOTATION_NOTE,
   billTotals,
+  chargeSplit,
   cleanMembers,
   cleanRegistration,
   emptyDetails,
@@ -77,13 +78,13 @@ export type Options = {
 
 type Line = {
   id: number;
-  /** "other" is any item or service. "room" is a room, from stock or typed by hand. */
-  kind: "room" | "other";
+  /** "other" is any item or service. "room" is a room, from stock or typed by hand. "transport" is a vehicle for the trip. */
+  kind: "room" | "other" | "transport";
   /** A room typed by hand: it has no room type and never touches inventory. */
   manual: boolean;
   roomTypeId: string;
   description: string;
-  /** Room: sharing, meals and the like, printed under the room and in the booking details. */
+  /** Room: sharing, meals and the like, printed under the room. Transport: the trip ("Airport pick-up and drop"). */
   extra: string;
   checkIn: string;
   nights: number;
@@ -100,6 +101,8 @@ type Line = {
 const ROOM_WITHOUT_TYPE = "Room";
 
 const savedDescription = (l: Pick<Line, "kind" | "manual" | "description" | "extra">, roomLabel = "") => {
+  // A vehicle, then its trip on the next line.
+  if (l.kind === "transport") return [l.description.trim(), l.extra.trim()].filter(Boolean).join("\n");
   if (l.kind !== "room") return l.description;
   const name = l.manual ? l.description.trim() || ROOM_WITHOUT_TYPE : roomLabel;
   return [name, l.extra.trim()].filter(Boolean).join("\n");
@@ -124,6 +127,8 @@ export type Draft = {
   details: BookingDetails;
   /** Quotation: the payment schedule. */
   schedule: ScheduleRow[];
+  /** A bill for transport alone: no rooms or hotel. */
+  transportOnly?: boolean;
   /** The number of the issued bill this draft replaces: finalising cancels that one. */
   replacesNumber?: string | null;
   lines: Line[];
@@ -297,6 +302,8 @@ function GeneratorForm({
   );
   const [notes, setNotes] = useState(draft?.notes ?? (startsAsQuote ? quotationNote(firstCompany.docStyle) : ""));
   const [schedule, setSchedule] = useState<ScheduleRow[]>(draft?.schedule ?? []);
+  // A bill for transport alone: rooms and the hotel are put away, the dates are the trip's.
+  const [transportOnly, setTransportOnly] = useState(draft?.transportOnly ?? false);
   const [lines, setLines] = useState<Line[]>(draft?.lines ?? []);
   const [availability, setAvailability] = useState<Record<number, StayAvailability | undefined>>(
     draft?.availability ?? {},
@@ -473,7 +480,10 @@ function GeneratorForm({
         description: "",
         extra: "",
         // A room starts on the booking's dates, if they are typed.
-        ...(kind === "room" ? { ...roomDates(details.checkIn, details.checkOut), customDates: false } : { checkIn: "", nights: 1 }),
+        // A vehicle starts on as many days as the booking has nights, when its dates are typed.
+        ...(kind === "room"
+          ? { ...roomDates(details.checkIn, details.checkOut), customDates: false }
+          : { checkIn: "", nights: kind === "transport" ? stayDays(details.checkIn, details.checkOut) || 1 : 1 }),
         quantity: 1,
         rate: 0,
         discountedRate: 0,
@@ -505,6 +515,7 @@ function GeneratorForm({
 
   /** A charge that is not filled in enough to save: no item named yet, no room picked from inventory, or no number or nights. */
   const unfinished = (l: Line) =>
+    (transportOnly && l.kind === "room") ||
     (l.kind === "room" && !l.manual && !l.roomTypeId) ||
     (l.kind !== "room" && !l.description.trim()) ||
     !(l.quantity > 0) ||
@@ -532,6 +543,7 @@ function GeneratorForm({
     details: has("schedule") ? { ...details, payBy: "" } : details,
     showGstin,
     schedule: has("schedule") ? namedSchedule : [],
+    transportOnly,
     lines: (skipUnfinished ? lines.filter((l) => !unfinished(l)) : lines).map((l) => ({
       kind: l.kind,
       manual: l.manual,
@@ -559,8 +571,14 @@ function GeneratorForm({
     if (layout === "gst" && !details.placeOfSupply.trim()) {
       return { message: "Pick the city.", field: "d-city" };
     }
-    if (details.checkIn && details.checkOut && details.checkOut <= details.checkIn) {
+    if (transportOnly && details.checkIn && details.checkOut && details.checkOut < details.checkIn) {
+      return { message: "To must be on or after From.", field: "d-out" };
+    }
+    if (!transportOnly && details.checkIn && details.checkOut && details.checkOut <= details.checkIn) {
       return { message: "Check-out must be after check-in.", field: "d-out" };
+    }
+    if (transportOnly && lines.some((l) => l.kind === "room")) {
+      return { message: "A transport-only bill has no rooms. Remove the rooms, or turn off Transport only.", field: "transport-only" };
     }
     if (cleanMembers(details.members) === null) return { message: "Members must be a whole number, 1 or more.", field: "d-members" };
     if (!lines.length) return { message: "Add at least one item.", field: "" };
@@ -568,9 +586,10 @@ function GeneratorForm({
       const where = `Item ${i + 1}`;
       const box = `line-${l.id}`;
       if (l.kind === "room" && !l.manual && !l.roomTypeId) return { message: `${where}: pick a room.`, field: `${box}-room` };
+      if (l.kind === "transport" && !l.description.trim()) return { message: `${where}: type the vehicle.`, field: `${box}-desc` };
       if (l.kind !== "room" && !l.description.trim()) return { message: `${where}: describe what this item is.`, field: `${box}-desc` };
       if (!(l.quantity > 0)) {
-        return { message: `${where}: enter ${l.kind === "room" ? "how many rooms" : "a quantity"}, 1 or more.`, field: `${box}-qty` };
+        return { message: `${where}: enter ${l.kind === "room" ? "how many rooms" : l.kind === "transport" ? "how many vehicles" : "a quantity"}, 1 or more.`, field: `${box}-qty` };
       }
       if (l.kind === "room") {
         const problem = roomDateProblem(details, l);
@@ -685,7 +704,7 @@ function GeneratorForm({
     bill is not overwritten by an empty form.
   */
   const autosaveKey = `bill-autosave:${draft?.id ?? "new"}`;
-  const snapshotJson = JSON.stringify({ companyId, formatId, billTo, billDate, taxPercent, discount, discountMode, showGstin, details, notes, schedule, lines });
+  const snapshotJson = JSON.stringify({ companyId, formatId, billTo, billDate, taxPercent, discount, discountMode, showGstin, details, notes, schedule, transportOnly, lines });
   useEffect(() => {
     if (!dirty) return;
     const timer = setTimeout(() => {
@@ -780,6 +799,7 @@ function GeneratorForm({
       setDiscount(Number(s.discount ?? 0));
       setDiscountMode(s.discountMode === "amount" ? "amount" : "percent");
       setShowGstin(Boolean(s.showGstin));
+      setTransportOnly(Boolean(s.transportOnly));
       if (s.details) setDetails({ ...emptyDetails(), ...s.details });
       setNotes(String(s.notes ?? ""));
       setSchedule(Array.isArray(s.schedule) ? s.schedule.map((r: ScheduleRow) => ({ ...r, dueOn: r.dueOn ?? "" })) : []);
@@ -836,7 +856,13 @@ function GeneratorForm({
     paid: null,
     stayTimes: true,
     schedule: namedSchedule,
+    transportOnly,
   };
+  // The charges, grouped: rooms and items, then transport.
+  const otherLines = lines.filter((l) => l.kind !== "transport");
+  const vehicleLines = lines.filter((l) => l.kind === "transport");
+  const hasRooms = lines.some((l) => l.kind === "room");
+  const split = chargeSplit(lines.map((l) => ({ kind: l.kind, amount: lineAmount(l) })));
 
   return (
     // The bottom bar is away on this screen (see MobileTabs), so the room kept for it is taken back.
@@ -1065,13 +1091,13 @@ function GeneratorForm({
               <PhoneSheet
                 card
                 title="Booking"
-                line={details.hotelName.trim() || details.bookingRef.trim() || "Add the booking"}
-                empty={!details.hotelName.trim() && !details.bookingRef.trim()}
+                line={(transportOnly ? "" : details.hotelName.trim()) || details.bookingRef.trim() || (transportOnly ? "Add the trip" : "Add the booking")}
+                empty={(transportOnly || !details.hotelName.trim()) && !details.bookingRef.trim()}
                 sub={[
-                  details.hotelName.trim() ? details.bookingRef.trim() : "",
+                  !transportOnly && details.hotelName.trim() ? details.bookingRef.trim() : "",
                   isISODate(details.checkIn) && isISODate(details.checkOut) ? `${fmtDate(details.checkIn)} to ${fmtDate(details.checkOut)}` : "",
-                  stay ? `${stay} night${stay === 1 ? "" : "s"}` : "",
-                  has("members") && details.members.trim() ? `${details.members.trim()} members` : "",
+                  stay && !transportOnly ? `${stay} night${stay === 1 ? "" : "s"}` : "",
+                  (has("members") || transportOnly) && details.members.trim() ? `${details.members.trim()} members` : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -1103,25 +1129,28 @@ function GeneratorForm({
                 {has("placeOfSupply") ? (
                   <CityPicker value={details.placeOfSupply} onChange={(placeOfSupply) => setDetail({ placeOfSupply })} />
                 ) : null}
-                <Field label="Check-in Date" htmlFor="d-in" className="min-w-0">
+                {/* A transport-only bill: the trip's dates. */}
+                <Field label={transportOnly ? "From" : "Check-in Date"} htmlFor="d-in" className="min-w-0">
                   <DateInput id="d-in" clearLabel="Clear check-in date" className="min-w-0" value={details.checkIn} onValueChange={(value) => setDetail({ checkIn: value })} />
                 </Field>
-                <Field label="Check-out Date" htmlFor="d-out" className="min-w-0" hint={stay ? `${stay} night${stay === 1 ? "" : "s"}` : undefined}>
+                <Field label={transportOnly ? "To" : "Check-out Date"} htmlFor="d-out" className="min-w-0" hint={stay && !transportOnly ? `${stay} night${stay === 1 ? "" : "s"}` : undefined}>
                   <DateInput id="d-out" clearLabel="Clear check-out date" className="min-w-0" value={details.checkOut} onValueChange={(value) => setDetail({ checkOut: value })} />
                 </Field>
-                <Field label="Hotel Name" htmlFor="d-hotel">
-                  <Input id="d-hotel" value={details.hotelName} onChange={(e) => setDetail({ hotelName: e.target.value })} />
-                </Field>
+                {transportOnly ? null : (
+                  <Field label="Hotel Name" htmlFor="d-hotel">
+                    <Input id="d-hotel" value={details.hotelName} onChange={(e) => setDetail({ hotelName: e.target.value })} />
+                  </Field>
+                )}
                 {/*
                   No room, meal or transport fields here: they are typed once, as
                   charges below, and the bill's Booking Details are filled in from those.
                 */}
-                {has("hotelAddress") ? (
+                {has("hotelAddress") && !transportOnly ? (
                   <Field label="Hotel address" htmlFor="d-haddr">
                     <Input id="d-haddr" value={details.hotelAddress} onChange={(e) => setDetail({ hotelAddress: e.target.value })} />
                   </Field>
                 ) : null}
-                {has("members") ? (
+                {has("members") || transportOnly ? (
                   <Field label="Members" htmlFor="d-members">
                     <Input id="d-members" value={details.members} onChange={(e) => setDetail({ members: e.target.value })} />
                   </Field>
@@ -1130,7 +1159,7 @@ function GeneratorForm({
                   The blanks of the fixed notes that have no field of their own. The hotel
                   comes from Hotel Name; the 2nd instalment's date from the payment schedule.
                 */}
-                {layout === "proforma" || quote ? (
+                {(layout === "proforma" || quote) && !transportOnly ? (
                   <Field label="Occupancy" htmlFor="d-occupancy" hint={quote ? "Prints in the confirmation notes" : "Prints in the notes"}>
                     <Input id="d-occupancy" value={details.rateOccupancy} placeholder="Double" onChange={(e) => setDetail({ rateOccupancy: e.target.value })} />
                   </Field>
@@ -1144,13 +1173,49 @@ function GeneratorForm({
               <h2 id="lines-heading" className="text-body font-semibold text-fg">
                 Charges
               </h2>
+              {/* A bill for transport alone: no rooms, and the booking box asks for the trip's dates. Turned on only with no rooms on the bill. */}
+              <button
+                type="button"
+                role="switch"
+                id="transport-only"
+                aria-checked={transportOnly}
+                disabled={!transportOnly && hasRooms}
+                onClick={() => {
+                  touch();
+                  setTransportOnly((on) => !on);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-left max-md:rounded-[12px] disabled:cursor-not-allowed"
+              >
+                <span className="min-w-0">
+                  <span className={cx("block text-body font-semibold", !transportOnly && hasRooms ? "text-fg-3" : "text-fg")}>Transport only</span>
+                  <span className="block text-ui text-fg-3">
+                    {!transportOnly && hasRooms ? "Remove the rooms to make a transport-only bill." : "A bill for transport alone, no rooms"}
+                  </span>
+                </span>
+                <span
+                  aria-hidden
+                  className={cx(
+                    "relative h-6 w-10 shrink-0 rounded-full transition-colors duration-150",
+                    transportOnly ? "bg-ink" : "bg-line-strong",
+                    !transportOnly && hasRooms && "opacity-50",
+                  )}
+                >
+                  <span
+                    className={cx(
+                      "absolute top-0.5 left-0.5 size-5 rounded-full bg-surface shadow-sm transition-transform duration-150",
+                      transportOnly && "translate-x-4",
+                    )}
+                  />
+                </span>
+              </button>
               {lines.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-line-strong px-4 py-5 text-center text-body text-fg-2">
-                  Add rooms, food, transport or anything else you charge for.
+                  {transportOnly ? "Add the vehicles, and anything else you charge for." : "Add rooms, food, transport or anything else you charge for."}
                 </p>
-              ) : (
+              ) : null}
+              {otherLines.length ? (
                 <ul className={cx("space-y-3", phoneLines)}>
-                  {lines.map((line) => (
+                  {otherLines.map((line) => (
                     <LineEditor
                       key={line.id}
                       line={line}
@@ -1164,18 +1229,44 @@ function GeneratorForm({
                     />
                   ))}
                 </ul>
-              )}
-              {/* Rooms are what is billed most, so Add room comes first and stands out; Add item is beside it. */}
+              ) : null}
+              {vehicleLines.length ? (
+                <div data-transport-lines className="space-y-2">
+                  {otherLines.length ? <h3 className="text-ui font-semibold text-fg-2 max-md:px-1">Transport</h3> : null}
+                  <ul className={cx("space-y-3", phoneLines)}>
+                    {vehicleLines.map((line) => (
+                      <LineEditor
+                        key={line.id}
+                        line={line}
+                        startOpen={line.id === freshLine}
+                        rooms={options.rooms}
+                        services={options.services}
+                        availability={undefined}
+                        booking={details}
+                        onChange={(patch, takePrice) => changeLine(line, patch, takePrice)}
+                        onRemove={() => removeLine(line.id)}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {/* Rooms are what is billed most, so Add room comes first and stands out; Add transport and Add item are beside it. */}
               <div className="flex flex-wrap gap-2">
-                {options.rooms.length ? (
+                {options.rooms.length && !transportOnly ? (
                   <Button onClick={() => addLine("room")}>
                     <Plus size={16} weight="bold" />
                     Add room
                   </Button>
                 ) : null}
-                <Button variant={options.rooms.length ? "ghost" : "secondary"} onClick={() => addLine("room", true)}>
+                {transportOnly ? null : (
+                  <Button variant={options.rooms.length ? "ghost" : "secondary"} onClick={() => addLine("room", true)}>
+                    <Plus size={16} weight="bold" />
+                    {options.rooms.length ? "Other room" : "Add room"}
+                  </Button>
+                )}
+                <Button variant={transportOnly ? "secondary" : "ghost"} data-add-transport onClick={() => addLine("transport")}>
                   <Plus size={16} weight="bold" />
-                  {options.rooms.length ? "Other room" : "Add room"}
+                  Add transport
                 </Button>
                 <Button variant="ghost" onClick={() => addLine("other")}>
                   <Plus size={16} weight="bold" />
@@ -1185,10 +1276,13 @@ function GeneratorForm({
               {/* Phone: the sums, under the charges. On a wide screen the preview beside the form shows them. */}
               {lines.length ? (
                 <dl data-phone-sums className={cx("space-y-1.5 px-3.5 py-3 text-body tabular-nums md:hidden", phoneCard)}>
-                  <div className="flex justify-between gap-3 text-fg-2">
-                    <dt>Amount</dt>
-                    <dd>{inr(subtotal)}</dd>
-                  </div>
+                  {/* Rooms and transport, each, when the bill has both. */}
+                  {(split ?? [{ label: "Amount", value: subtotal }]).map((r) => (
+                    <div key={r.label} className="flex justify-between gap-3 text-fg-2">
+                      <dt>{r.label}</dt>
+                      <dd>{inr(r.value)}</dd>
+                    </div>
+                  ))}
                   {tax > 0 ? (
                     <div className="flex justify-between gap-3 text-fg-2">
                       <dt>GST {taxPercent}%</dt>
@@ -1581,6 +1675,7 @@ function LineEditor({
 }) {
   const p = `line-${line.id}`;
   const room = line.kind === "room";
+  const vehicle = line.kind === "transport";
   const stockRoom = room && !line.manual;
   const bookingDates = roomDates(booking.checkIn, booking.checkOut);
   const custom = room && usesCustomDates(booking, line);
@@ -1617,14 +1712,19 @@ function LineEditor({
     (room && line.manual ? ROOM_WITHOUT_TYPE : "");
   const counted = room
     ? `${line.quantity || 0} room${line.quantity === 1 ? "" : "s"} × ${line.nights || 0} night${line.nights === 1 ? "" : "s"} × ${inr(chargedRate(line))}${line.discountedRate > 0 ? " (disc.)" : ""}`
-    : `${line.quantity || 0} × ${inr(line.rate)}${line.nights > 1 ? ` × ${line.nights} days` : ""}`;
+    : vehicle
+      ? [
+          line.extra.trim(),
+          `${line.quantity || 0} vehicle${line.quantity === 1 ? "" : "s"} × ${line.nights || 0} day${line.nights === 1 ? "" : "s"} × ${inr(line.rate)}`,
+        ].filter(Boolean).join(" · ")
+      : `${line.quantity || 0} × ${inr(line.rate)}${line.nights > 1 ? ` × ${line.nights} days` : ""}`;
 
   return (
     <PhoneSheet
       as="li"
-      data-line-kind={room ? (line.manual ? "typed-room" : "room") : "item"}
-      title={room ? "Room" : "Item"}
-      line={named || (room ? "Add the room" : "Add the item")}
+      data-line-kind={room ? (line.manual ? "typed-room" : "room") : vehicle ? "transport" : "item"}
+      title={room ? "Room" : vehicle ? "Transport" : "Item"}
+      line={named || (room ? "Add the room" : vehicle ? "Add the vehicle" : "Add the item")}
       empty={!named}
       sub={problem?.message ?? (note?.bad ? note.text : counted)}
       bad={Boolean(problem || note?.bad)}
@@ -1681,7 +1781,28 @@ function LineEditor({
           </Field>
         ) : null}
 
-        {!room ? (
+        {vehicle ? (
+          <>
+            <Field label="Vehicle" htmlFor={`${p}-desc`} className="col-span-full">
+              <Input
+                id={`${p}-desc`}
+                value={line.description}
+                onChange={(e) => onChange({ description: e.target.value })}
+                placeholder="Innova Crysta"
+              />
+            </Field>
+            <Field label="Trip (optional)" htmlFor={`${p}-trip`} className="col-span-full">
+              <Input
+                id={`${p}-trip`}
+                value={line.extra}
+                onChange={(e) => onChange({ extra: e.target.value })}
+                placeholder="Airport pick-up and drop"
+              />
+            </Field>
+          </>
+        ) : null}
+
+        {!room && !vehicle ? (
           <>
             {services.length ? (
               <Field label="Saved service" htmlFor={`${p}-service`} className="col-span-full">
@@ -1752,7 +1873,7 @@ function LineEditor({
           </div>
         ) : null}
 
-        <Field label={line.kind === "room" ? "Rooms" : "Qty"} htmlFor={`${p}-qty`}>
+        <Field label={room ? "Rooms" : vehicle ? "Vehicles" : "Qty"} htmlFor={`${p}-qty`}>
           <Input
             id={`${p}-qty`}
             type="number"
@@ -1761,7 +1882,7 @@ function LineEditor({
             value={line.quantity || ""}
             onChange={(e) =>
               onChange({
-                quantity: line.kind === "room" ? Math.floor(toNumber(e.target.value)) : toNumber(e.target.value),
+                quantity: room || vehicle ? Math.floor(toNumber(e.target.value)) : toNumber(e.target.value),
               })
             }
             className="tabular-nums"
@@ -1782,7 +1903,7 @@ function LineEditor({
           </Field>
         ) : null}
 
-        <Field label="Rate" htmlFor={`${p}-rate`}>
+        <Field label={vehicle ? "Rate per day" : "Rate"} htmlFor={`${p}-rate`}>
           <Input
             id={`${p}-rate`}
             type="number"

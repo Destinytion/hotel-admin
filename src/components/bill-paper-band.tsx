@@ -1,6 +1,9 @@
 import type { CSSProperties } from "react";
 import localFont from "next/font/local";
 import {
+  chargeLines,
+  printsCharges,
+  transportLines,
   daysShown,
   gstTable,
   gstinLine,
@@ -28,6 +31,8 @@ import {
   bandNotes,
   bandPalette,
   bandSignOff,
+  bandStayHeading,
+  bandTransportColumns,
   bandToLabel,
   bandTotalLabel,
   styleWords,
@@ -79,6 +84,65 @@ export function BandPaper({ data }: { data: PaperData }) {
   const th = "px-2 py-1.5 text-[9.5px] font-semibold";
   const kicker = "mb-1 text-[9px] font-semibold uppercase tracking-[0.14em]";
   const team = teamAboveClient(layout, details);
+
+  // The charges table, drawn once for rooms and items and once for transport.
+  const itemsTable = (heading: string, columns: typeof cols, items: typeof data.lines, name: string) => (
+    <div data-items={name}>
+      <Heading>{heading}</Heading>
+      <div className="overflow-x-auto">
+        <table className={`${styles.charges} w-full border-collapse`}>
+          <thead>
+            <tr style={{ background: P.char, color: P.white }}>
+              {columns.map((c) => (
+                <th key={c.key} className={`${th} ${c.right ? "text-right" : "text-left"}`}>
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.length ? (
+              items.map((l, i) => {
+                const d = splitDescription(l);
+                const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
+                return (
+                  <tr key={l.key} className="border-b align-top" style={{ borderColor: P.line }}>
+                    {columns.map((c) =>
+                      c.key === "item" ? (
+                        <td key={c.key} className="px-2 py-1.5">
+                          <p>{d.name}</p>
+                          {d.details ? (
+                            <p className="text-[10px]" style={{ color: P.muted }}>
+                              {d.details}
+                            </p>
+                          ) : null}
+                          {d.stay ? (
+                            <p className="text-[10px]" style={{ color: P.muted }}>
+                              {d.stay}
+                            </p>
+                          ) : null}
+                        </td>
+                      ) : (
+                        <td key={c.key} className={`px-2 py-1.5 tabular-nums ${c.right ? "text-right" : ""}`} style={c.right ? undefined : { color: P.muted }}>
+                          {value[c.key]}
+                        </td>
+                      ),
+                    )}
+                  </tr>
+                );
+              })
+            ) : (
+              <tr>
+                <td colSpan={columns.length} className="px-2 py-3" style={{ color: P.muted }}>
+                  Charges appear here as they are added.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 
   return (
     <article
@@ -172,7 +236,7 @@ export function BandPaper({ data }: { data: PaperData }) {
           {rows.length || (quote && details.eventName) ? (
             <div className="border-l-2 pl-3.5" style={{ borderColor: P.line }}>
               <p className={kicker} style={{ color: P.muted }}>
-                {quote && details.eventName ? `${W.stay} · ${details.eventName}` : W.stay}
+                {quote && details.eventName ? `${bandStayHeading(data)} · ${details.eventName}` : bandStayHeading(data)}
               </p>
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5">
                 {rows.map(([label, value]) => (
@@ -188,59 +252,9 @@ export function BandPaper({ data }: { data: PaperData }) {
 
         {quote && data.notes ? <p className="mt-4 whitespace-pre-wrap">{data.notes}</p> : null}
 
-        <Heading>{W.charges}</Heading>
-        <div className="overflow-x-auto">
-          <table className={`${styles.charges} w-full border-collapse`}>
-            <thead>
-              <tr style={{ background: P.char, color: P.white }}>
-                {cols.map((c) => (
-                  <th key={c.key} className={`${th} ${c.right ? "text-right" : "text-left"}`}>
-                    {c.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.lines.length ? (
-                data.lines.map((l, i) => {
-                  const d = splitDescription(l);
-                  const value = { sno: String(i + 1), rate: plain(l.rate), disc: discountedRateOf(l) === null ? "–" : plain(discountedRateOf(l)!), qty: String(l.quantity), days: daysShown(l), amount: plain(l.amount) };
-                  return (
-                    <tr key={l.key} className="border-b align-top" style={{ borderColor: P.line }}>
-                      {cols.map((c) =>
-                        c.key === "item" ? (
-                          <td key={c.key} className="px-2 py-1.5">
-                            <p>{d.name}</p>
-                            {d.details ? (
-                              <p className="text-[10px]" style={{ color: P.muted }}>
-                                {d.details}
-                              </p>
-                            ) : null}
-                            {d.stay ? (
-                              <p className="text-[10px]" style={{ color: P.muted }}>
-                                {d.stay}
-                              </p>
-                            ) : null}
-                          </td>
-                        ) : (
-                          <td key={c.key} className={`px-2 py-1.5 tabular-nums ${c.right ? "text-right" : ""}`} style={c.right ? undefined : { color: P.muted }}>
-                            {value[c.key]}
-                          </td>
-                        ),
-                      )}
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={cols.length} className="px-2 py-3" style={{ color: P.muted }}>
-                    Charges appear here as they are added.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        {printsCharges(data) ? itemsTable(W.charges, cols, chargeLines(data), "charges") : null}
+        {transportLines(data).length ? itemsTable("Transport", bandTransportColumns(layout), transportLines(data), "transport") : null}
+
 
         <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
           {layout === "gst" ? (

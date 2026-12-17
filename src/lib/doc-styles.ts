@@ -93,6 +93,7 @@ export function bandNotes(doc: BillDocLike) {
     const due = point.match(/^2nd Installment should be paid (.+) or else the booking will be placed on hold\.$/);
     if (due) return `The 2nd instalment is due ${due[1]}; otherwise the booking is put on hold.`;
     if (point === "Full payment should be paid at the time of check-in.") return "The full amount is payable at check-in.";
+    if (point === "Full payment should be paid before the trip starts.") return "The full amount is payable before the trip.";
     const rate = point.match(/^The rates are per room, on (.+) occupancy\.$/);
     if (rate) return `Rates are per room, on ${rate[1]} occupancy.`;
     if (point === REFUND_NOTE) return "Refunds only if the event is cancelled; none for self-cancellation.";
@@ -103,7 +104,9 @@ export function bandNotes(doc: BillDocLike) {
     heading: "Terms",
     points: [...fixed.points, ...fixed.lines].map(reword),
     // A GST invoice has only its one line and no closing.
-    closing: fixed.closing ? `We look forward to your stay${hotel ? ` at ${hotel}` : ""}. For any questions, please call or write to us.` : "",
+    closing: fixed.closing
+      ? `We look forward to your ${doc.transportOnly ? "trip" : `stay${hotel ? ` at ${hotel}` : ""}`}. For any questions, please call or write to us.`
+      : "",
   };
 }
 
@@ -169,6 +172,15 @@ export function bandColumns(layout: Layout, discount: string | null = null): Ban
         { key: "amount", label: "Amount (₹)", width: 18, right: true },
       ];
 }
+
+/** The transport table in the band style: as the charges table, worded for vehicles. */
+export function bandTransportColumns(layout: Layout): BandColumn[] {
+  const names: Partial<Record<BandColumn["key"], string>> = { item: "Vehicle / Trip", qty: "Vehicles", days: "Days", rate: "Rate/day (₹)" };
+  return bandColumns(layout).map((c) => ({ ...c, label: names[c.key] ?? c.label }));
+}
+
+/** The heading over the stay's details: "Your trip" on a transport-only document. */
+export const bandStayHeading = (doc: Pick<BillDoc, "transportOnly">) => (doc.transportOnly ? "Your trip" : styleWords("band").stay);
 
 /** Who the document is for: "Prepared for" on a quotation, the format's own words ("Billed to") on the others. */
 export function bandToLabel(layout: Layout) {

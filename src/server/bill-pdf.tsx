@@ -11,7 +11,13 @@ import {
   isBookingConfirmation,
   layoutWords,
   daysShown,
+  chargeLines,
   confirmationLine,
+  detailsHeading,
+  printsCharges,
+  TRANSPORT_HEADING,
+  transportColumns,
+  transportLines,
   discountColumn,
   discountedRateOf,
   paymentsReceived,
@@ -118,6 +124,53 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
   const discCell = (l: BillDoc["lines"][number]) =>
     discCol ? <Text style={[cell, s.right, s.strong, { width: `${widths.disc}%` }]}>{discountedRateOf(l) === null ? "–" : inr(discountedRateOf(l)!)}</Text> : null;
 
+  // The items table, drawn for the charges and again for transport. The transport table never has the discount column.
+  const plainWidths = rateCol
+    ? { sno: 0, item: 40, rate: 17, disc: 0, qty: 13, days: 13, amount: 17 }
+    : { sno: 7, item: 36, rate: 16, disc: 0, qty: 12, days: 12, amount: 17 };
+  const itemsTable = (heading: string, head: ReturnType<typeof itemColumns>, items: BillDoc["lines"], withDisc: boolean) => {
+    const w = withDisc ? widths : plainWidths;
+    const dh = withDisc ? discHead : null;
+    const dc = (l: BillDoc["lines"][number]) => (withDisc ? discCell(l) : null);
+    return (
+      <View style={section}>
+        <Text style={[s.heading, { color: accent }]} minPresenceAhead={withDisc ? undefined : 40}>{heading}</Text>
+        {/* fixed: the column headings repeat on every page the table runs onto. */}
+        <View fixed style={[s.row, { backgroundColor: INK, color: white, fontWeight: 600, fontSize: 8 }]}>
+          {rateCol ? null : <Text style={[cell, { width: `${w.sno}%` }]}>S. No</Text>}
+          <Text style={[cell, { width: `${w.item}%` }]}>{head.item}</Text>
+          {rateCol ? <Text style={[cell, s.right, { width: `${w.rate}%` }]}>{head.rate}</Text> : null}
+          {rateCol ? dh : null}
+          <Text style={[cell, s.right, { width: `${w.qty}%` }]}>{head.qty}</Text>
+          <Text style={[cell, s.right, { width: `${w.days}%` }]}>{head.days}</Text>
+          {rateCol ? null : <Text style={[cell, s.right, { width: `${w.rate}%` }]}>{head.rate}</Text>}
+          {rateCol ? null : dh}
+          <Text style={[cell, s.right, { width: `${w.amount}%` }]}>{head.amount}</Text>
+        </View>
+        {items.map((l, i) => {
+          const d = splitDescription(l);
+          return (
+            <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE, backgroundColor: i % 2 ? stripe : white }]} wrap={false}>
+              {rateCol ? null : <Text style={[cell, s.muted, { width: `${w.sno}%` }]}>{i + 1}</Text>}
+              <View style={[cell, { width: `${w.item}%` }]}>
+                <Text style={s.strong}>{d.name}</Text>
+                {d.details ? <Text style={s.muted}>{d.details}</Text> : null}
+                {d.stay ? <Text style={s.muted}>{d.stay}</Text> : null}
+              </View>
+              {rateCol ? <Text style={[cell, s.right, { width: `${w.rate}%` }]}>{inr(l.rate)}</Text> : null}
+              {rateCol ? dc(l) : null}
+              <Text style={[cell, s.right, { width: `${w.qty}%` }]}>{String(l.quantity)}</Text>
+              <Text style={[cell, s.right, { width: `${w.days}%` }]}>{daysShown(l)}</Text>
+              {rateCol ? null : <Text style={[cell, s.right, { width: `${w.rate}%` }]}>{inr(l.rate)}</Text>}
+              {rateCol ? null : dc(l)}
+              <Text style={[cell, s.right, s.strong, { width: `${w.amount}%` }]}>{inr(l.amount)}</Text>
+            </View>
+          );
+        })}
+      </View>
+    );
+  };
+
   return (
     <Document title={`${doc.title} ${doc.number ?? ""}`.trim()} author={company.name} creator="Hotel Admin">
       <Page size="A4" style={[s.page, quote ? { paddingTop: 32, fontSize: 8.5, lineHeight: 1.32 } : {}]}>
@@ -195,7 +248,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         {rows.length || (quote && details.eventName) ? (
           <View style={section}>
             <Text style={[s.heading, { color: accent }]} minPresenceAhead={24}>
-              {quote && details.eventName ? `Booking Details – ${details.eventName}` : "Booking Details"}
+              {detailsHeading(doc)}
             </Text>
             <View style={{ backgroundColor: SOFT, borderRadius: 4, paddingVertical: 6, paddingHorizontal: 8 }}>
               {wideBooking ? rows.map(([label, value]) => (
@@ -217,42 +270,9 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
           </View>
         ) : null}
 
-        {/* Items */}
-        <View style={section}>
-          <Text style={[s.heading, { color: accent }]}>{words.charges}</Text>
-          {/* fixed: the column headings repeat on every page the table runs onto. */}
-          <View fixed style={[s.row, { backgroundColor: INK, color: white, fontWeight: 600, fontSize: 8 }]}>
-            {rateCol ? null : <Text style={[cell, { width: `${widths.sno}%` }]}>S. No</Text>}
-            <Text style={[cell, { width: `${widths.item}%` }]}>{cols.item}</Text>
-            {rateCol ? <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text> : null}
-            {rateCol ? discHead : null}
-            <Text style={[cell, s.right, { width: `${widths.qty}%` }]}>{cols.qty}</Text>
-            <Text style={[cell, s.right, { width: `${widths.days}%` }]}>{cols.days}</Text>
-            {rateCol ? null : <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{cols.rate}</Text>}
-            {rateCol ? null : discHead}
-            <Text style={[cell, s.right, { width: `${widths.amount}%` }]}>{cols.amount}</Text>
-          </View>
-          {doc.lines.map((l, i) => {
-            const d = splitDescription(l);
-            return (
-              <View key={l.key} style={[s.row, { borderBottomWidth: 1, borderBottomColor: LINE, backgroundColor: i % 2 ? stripe : white }]} wrap={false}>
-                {rateCol ? null : <Text style={[cell, s.muted, { width: `${widths.sno}%` }]}>{i + 1}</Text>}
-                <View style={[cell, { width: `${widths.item}%` }]}>
-                  <Text style={s.strong}>{d.name}</Text>
-                  {d.details ? <Text style={s.muted}>{d.details}</Text> : null}
-                  {d.stay ? <Text style={s.muted}>{d.stay}</Text> : null}
-                </View>
-                {rateCol ? <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text> : null}
-                {rateCol ? discCell(l) : null}
-                <Text style={[cell, s.right, { width: `${widths.qty}%` }]}>{String(l.quantity)}</Text>
-                <Text style={[cell, s.right, { width: `${widths.days}%` }]}>{daysShown(l)}</Text>
-                {rateCol ? null : <Text style={[cell, s.right, { width: `${widths.rate}%` }]}>{inr(l.rate)}</Text>}
-                {rateCol ? null : discCell(l)}
-                <Text style={[cell, s.right, s.strong, { width: `${widths.amount}%` }]}>{inr(l.amount)}</Text>
-              </View>
-            );
-          })}
-        </View>
+        {/* Items: rooms and anything else, then transport in a table of its own */}
+        {printsCharges(doc) ? itemsTable(words.charges, cols, chargeLines(doc), true) : null}
+        {transportLines(doc).length ? itemsTable(TRANSPORT_HEADING, transportColumns(layout), transportLines(doc), false) : null}
 
         {/* The totals and the amount in words stay together; if they do not fit, they move to the next page as one. */}
         <View wrap={false}>
