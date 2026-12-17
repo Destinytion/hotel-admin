@@ -9,6 +9,7 @@ import {
   confirmationLine,
   paymentsReceived,
   planSummary,
+  printsSchedule,
   planWords,
   rateFirst,
   scheduleShown,
@@ -79,7 +80,7 @@ export function BandBillDocument({ doc, pictures, pages }: { doc: BillDoc; pictu
   const rows = bandDetailRows(doc);
   const meta = bandMeta(doc);
   const notes = bandNotes(doc);
-  const schedule = quote ? scheduleShown(doc.schedule) : [];
+  const schedule = printsSchedule(doc.layout) ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
   const received = paymentsReceived(doc);
   const confirmation = confirmationLine(doc);

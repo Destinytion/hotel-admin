@@ -32,6 +32,7 @@ import {
   emptyDetails,
   gstinOptional,
   hasField,
+  instalmentName,
   stayDays,
   validPhone,
   whenDue,
@@ -340,6 +341,8 @@ function GeneratorForm({
   const docWord = quote ? "quotation" : layout === "proforma" ? "proforma" : "bill";
   const scheduled = round2(schedule.reduce((sum, r) => sum + (r.amount || 0), 0));
 
+  // The instalments as they are saved and printed: named by their place.
+  const namedSchedule = useMemo(() => schedule.map((r, i) => ({ ...r, label: instalmentName(i) })), [schedule]);
   function setScheduleRow(index: number, patch: Partial<ScheduleRow>) {
     touch();
     setSchedule((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
@@ -525,9 +528,10 @@ function GeneratorForm({
     discount: discountMode === "amount" ? discount : 0,
     discountPercent: discountMode === "percent" ? discount : null,
     notes,
-    details,
+    // A proforma's 2nd instalment date comes from its instalments now, not from a date of its own.
+    details: has("schedule") ? { ...details, payBy: "" } : details,
     showGstin,
-    schedule: has("schedule") ? schedule : [],
+    schedule: has("schedule") ? namedSchedule : [],
     lines: (skipUnfinished ? lines.filter((l) => !unfinished(l)) : lines).map((l) => ({
       kind: l.kind,
       manual: l.manual,
@@ -578,7 +582,7 @@ function GeneratorForm({
         return { message: `${where}: days must be 1 or more.`, field: `${box}-days` };
       }
     }
-    if (quote && scheduled > total + 0.004) {
+    if (has("schedule") && scheduled > total + 0.004) {
       return {
         message: `Instalments (${inr(scheduled)}) are more than the total (${inr(total)}).`,
         field: "sch-0-amount",
@@ -831,7 +835,7 @@ function GeneratorForm({
     notes,
     paid: null,
     stayTimes: true,
-    schedule,
+    schedule: namedSchedule,
   };
 
   return (
@@ -1124,16 +1128,11 @@ function GeneratorForm({
                 ) : null}
                 {/*
                   The blanks of the fixed notes that have no field of their own. The hotel
-                  comes from Hotel Name; a quotation's 2nd instalment from its schedule.
+                  comes from Hotel Name; the 2nd instalment's date from the payment schedule.
                 */}
                 {layout === "proforma" || quote ? (
                   <Field label="Occupancy" htmlFor="d-occupancy" hint={quote ? "Prints in the confirmation notes" : "Prints in the notes"}>
                     <Input id="d-occupancy" value={details.rateOccupancy} placeholder="Double" onChange={(e) => setDetail({ rateOccupancy: e.target.value })} />
-                  </Field>
-                ) : null}
-                {layout === "proforma" ? (
-                  <Field label="2nd Installment by" htmlFor="d-payby" className="min-w-0" hint="Prints in the notes">
-                    <DateInput id="d-payby" clearLabel="Clear 2nd installment date" className="min-w-0" value={details.payBy} onValueChange={(value) => setDetail({ payBy: value })} />
                   </Field>
                 ) : null}
               </div>
@@ -1334,7 +1333,7 @@ function GeneratorForm({
               </button>
             )}
 
-            {/* 6. Quotation: when each part is paid, and who signs it */}
+            {/* 6. Proforma: when each part is paid. Quotation: who signs it */}
             {has("schedule") ? (
               <section aria-labelledby="schedule-heading" className="space-y-3 md:@container">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1351,8 +1350,8 @@ function GeneratorForm({
                       as="li"
                       key={i}
                       data-schedule-row
-                      title={r.label.trim() || "Instalment"}
-                      line={r.label.trim() || "Instalment"}
+                      title={instalmentName(i)}
+                      line={instalmentName(i)}
                       sub={whenDue(r) || "No due date yet"}
                       right={inr(r.amount)}
                       startOpen={i === freshRow}
@@ -1364,8 +1363,11 @@ function GeneratorForm({
                       bodyClassName="max-md:space-y-4 md:contents"
                     >
                       {/* On a phone every box has its label; on a wide screen the first row's labels head the columns. */}
-                      <Field label="Instalment" labelClassName={i === 0 ? undefined : "md:hidden"} htmlFor={`sch-${i}-label`}>
-                        <Input id={`sch-${i}-label`} aria-label="Instalment" value={r.label} onChange={(e) => setScheduleRow(i, { label: e.target.value })} />
+                      {/* The name is its place, not typed. On a phone the row's heading already says it. */}
+                      <Field label="Instalment" labelClassName={i === 0 ? undefined : "md:hidden"} className="max-md:hidden">
+                        <p data-schedule-name className="flex h-10 items-center text-body font-medium text-fg">
+                          {instalmentName(i)}
+                        </p>
                       </Field>
                       <Field label="Amount" labelClassName={i === 0 ? undefined : "md:hidden"} htmlFor={`sch-${i}-amount`}>
                         <Input
@@ -1423,7 +1425,7 @@ function GeneratorForm({
                     onClick={() => {
                       touch();
                       setFreshRow(schedule.length);
-                      setSchedule((rows) => [...rows, { label: `Installment ${rows.length + 1}`, amount: 0, due: "", dueOn: "" }]);
+                      setSchedule((rows) => [...rows, { label: instalmentName(rows.length), amount: 0, due: "", dueOn: "" }]);
                     }}
                   >
                     <Plus size={16} weight="bold" />
@@ -1499,7 +1501,7 @@ function GeneratorForm({
                         A room rate looks wrong.{" "}
                       </span>
                     ) : null}
-                    {quote && scheduled > 0 && scheduled < total - 0.004 ? (
+                    {has("schedule") && scheduled > 0 && scheduled < total - 0.004 ? (
                       <span data-schedule-warning className="font-medium text-bad">
                         Instalments add up to {inr(scheduled)}, not {inr(total)}.{" "}
                       </span>

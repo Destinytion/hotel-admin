@@ -11,7 +11,7 @@ import { billOutstanding, issueReceiptNumber, justRecorded, receiptSnapshot } fr
 import { assertBookingFits, bookingPayments, documentReceived, successorOf } from "@/server/bookings";
 import { checkPaidOn } from "@/server/paid-on";
 import { quotationNote } from "@/lib/doc-styles";
-import { asLayout, readSchedule, type Layout, type ScheduleRow } from "@/lib/bill-document";
+import { asLayout, hasField, readSchedule, type Layout, type ScheduleRow } from "@/lib/bill-document";
 import { cleanSchedule } from "@/server/schedule";
 
 /** A bill's layout as issued (from its frozen copy), else its format's today. */
@@ -378,7 +378,8 @@ async function makeDraft(id: string, toFormatId: string | undefined, revise: boo
         signPhone: details.signPhone || company?.phone || "",
       };
     }
-    data.schedule = [];
+    // A plan carries over to a document that has instalments of its own (a proforma), to be checked there.
+    if (!hasField(toLayout, "schedule")) data.schedule = [];
   }
 
   // A second click while the first draft was still opening used to make a second

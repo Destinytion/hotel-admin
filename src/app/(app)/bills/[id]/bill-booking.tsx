@@ -7,7 +7,7 @@ import { DateInput } from "@/components/date-input";
 import { SidePanel } from "@/components/side-panel";
 import { ShareFile, confirmationMessage } from "@/components/share";
 import { Button, ErrorText, Field, Input, cx } from "@/components/ui";
-import { planWords, type PlanRow, type ScheduleRow } from "@/lib/bill-document";
+import { instalmentName, planWords, type PlanRow, type ScheduleRow } from "@/lib/bill-document";
 import { fmtDate, inr, round2 } from "@/lib/format";
 import { savePaymentPlan } from "../actions";
 
@@ -130,8 +130,8 @@ export function PaymentPlan({
         ? rows.map(({ label, amount, due, dueOn }) => ({ label, amount, due, dueOn }))
         : // The advance already in, then the rest as one instalment to split as agreed.
           [
-            { label: "Advance", amount: received, due: "", dueOn: "" },
-            { label: "2nd Installment", amount: Math.max(round2(total - received), 0), due: "", dueOn: "" },
+            { label: instalmentName(0), amount: received, due: "", dueOn: "" },
+            { label: instalmentName(1), amount: Math.max(round2(total - received), 0), due: "", dueOn: "" },
           ],
     );
   }
@@ -205,8 +205,10 @@ export function PaymentPlan({
             {editing.map((r, i) => (
               <div key={i} data-plan-row className="flex flex-col gap-3 rounded-[12px] border border-line p-3">
                 <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
-                  <Field label="Instalment" htmlFor={`plan-${i}-label`}>
-                    <Input id={`plan-${i}-label`} value={r.label} onChange={(e) => setRow(i, { label: e.target.value })} />
+                  <Field label="Instalment">
+                    <p data-plan-name className="flex h-10 items-center text-body font-medium text-fg">
+                      {instalmentName(i)}
+                    </p>
                   </Field>
                   <Field label="Amount" htmlFor={`plan-${i}-amount`}>
                     <Input
@@ -236,7 +238,7 @@ export function PaymentPlan({
                 </Button>
               </div>
             ))}
-            <Button onClick={() => setEditing((all) => [...(all ?? []), { label: `Installment ${(all?.length ?? 0) + 1}`, amount: 0, due: "", dueOn: "" }])}>
+            <Button onClick={() => setEditing((all) => [...(all ?? []), { label: instalmentName(all?.length ?? 0), amount: 0, due: "", dueOn: "" }])}>
               <Plus size={16} weight="bold" />
               Add instalment
             </Button>

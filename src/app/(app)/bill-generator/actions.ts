@@ -571,7 +571,7 @@ export async function saveBill(input: BillInput, finalise: boolean, quiet = fals
             // across its versions). The payment plan agreed on the old version carries over
             // too when it still adds up to the new total; otherwise a new one is agreed.
             const plan = readSchedule(before?.data).filter((r) => r.amount > 0);
-            if (!schedule.length && plan.length && Math.abs(round2(plan.reduce((sum, r) => sum + r.amount, 0)) - total) <= 0.004) {
+            if (!hasField(layout, "schedule") && !schedule.length && plan.length && Math.abs(round2(plan.reduce((sum, r) => sum + r.amount, 0)) - total) <= 0.004) {
               await tx
                 .update(schema.bills)
                 .set({ data: sql`${schema.bills.data} || ${JSON.stringify({ schedule: readSchedule(before?.data) })}::jsonb` })

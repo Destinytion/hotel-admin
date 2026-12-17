@@ -20,6 +20,7 @@ import {
   discountedRateOf,
   paymentsReceived,
   planSummary,
+  printsSchedule,
   planWords,
   rateFirst,
   scheduleShown,
@@ -81,7 +82,7 @@ export function BillPaper({ data }: { data: PaperData }) {
   const wideBooking = rows.some(([, value]) => value.length > 110);
   const quote = layout === "quotation";
   const rateCol = rateFirst(layout);
-  const schedule = quote ? scheduleShown(data.schedule) : [];
+  const schedule = printsSchedule(data.layout) ? scheduleShown(data.schedule) : [];
   const plan = planSummary(data);
   const received = paymentsReceived(data);
   const confirmation = confirmationLine(data);

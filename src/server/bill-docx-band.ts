@@ -9,6 +9,7 @@ import {
   confirmationLine,
   paymentsReceived,
   planSummary,
+  printsSchedule,
   planWords,
   rateFirst,
   scheduleShown,
@@ -200,7 +201,7 @@ export function renderBandBillDocx(doc: BillDoc, pictures: CompanyPictures) {
 
   // A quotation's payment plan.
   const plan = planSummary(doc);
-  if (quote && scheduleShown(doc.schedule).length) {
+  if (printsSchedule(doc.layout) && scheduleShown(doc.schedule).length) {
     blocks.push(heading(W.schedule));
     if (plan.line) blocks.push(para(plan.line, { after: 80 }));
     const sw = [2200, 1900, CONTENT - 4100];

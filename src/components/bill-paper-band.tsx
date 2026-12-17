@@ -10,6 +10,7 @@ import {
   confirmationLine,
   paymentsReceived,
   planSummary,
+  printsSchedule,
   planWords,
   rateFirst,
   scheduleShown,
@@ -70,7 +71,7 @@ export function BandPaper({ data }: { data: PaperData }) {
   const rows = bandDetailRows(data);
   const meta = bandMeta(data);
   const notes = bandNotes(data);
-  const schedule = quote ? scheduleShown(data.schedule) : [];
+  const schedule = printsSchedule(data.layout) ? scheduleShown(data.schedule) : [];
   const plan = planSummary(data);
   const received = paymentsReceived(data);
   const cols = bandColumns(layout, discountColumn(data));

@@ -16,6 +16,7 @@ import {
   discountedRateOf,
   paymentsReceived,
   planSummary,
+  printsSchedule,
   planWords,
   rateFirst,
   scheduleShown,
@@ -87,7 +88,7 @@ function BillDocument({ doc, pictures, pages }: { doc: BillDoc; pictures: Compan
         {fixed.closing ? <Text style={{ marginTop: 4 }}>{fixed.closing}</Text> : null}
       </View>
     ) : null;
-  const schedule = quote ? scheduleShown(doc.schedule) : [];
+  const schedule = printsSchedule(doc.layout) ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
   const received = paymentsReceived(doc);
   const confirmation = confirmationLine(doc);

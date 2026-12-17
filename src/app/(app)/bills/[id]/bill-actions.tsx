@@ -9,14 +9,13 @@ import { Menu, menuItem } from "@/components/menu";
 import { SidePanel } from "@/components/side-panel";
 import { ShareFile, confirmationMessage, receiptMessage, whatsappUrl } from "@/components/share";
 import { DownloadSimple, Eye, FileDoc, Plus, Printer, ShareNetwork, Trash, WhatsappLogo } from "@phosphor-icons/react";
-import type { ScheduleRow } from "@/lib/bill-document";
+import { instalmentName, type ScheduleRow } from "@/lib/bill-document";
 import { inr, round2 } from "@/lib/format";
 import { cancelBill, copyToDraft, recordPayment, reviseDocument } from "../actions";
 
 const MODES = ["Bank transfer", "UPI", "Cash", "Card", "Cheque"];
 
 /** "2nd", "3rd", "4th"... for naming instalments. */
-const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
 
 export function BillActions({
   billId,
@@ -102,7 +101,7 @@ export function BillActions({
   const [restTyped, setRestTyped] = useState(false);
   const total = booking?.total ?? 0;
   const before = round2(total - outstanding);
-  const firstRow: ScheduleRow = { label: "Advance", amount: round2(before + (Number(amount) || 0)), due: "", dueOn: paidOn };
+  const firstRow: ScheduleRow = { label: instalmentName(0), amount: round2(before + (Number(amount) || 0)), due: "", dueOn: paidOn };
   const planned = round2(firstRow.amount + planRows.reduce((sum, r) => sum + (r.amount || 0), 0));
   const planGap = round2(total - planned);
   const showPlan = canAddPlan && Boolean(booking) && !instalments.length;
@@ -121,7 +120,7 @@ export function BillActions({
     setWithPlan(on);
     if (on && !planRows.length) {
       setRestTyped(false);
-      setPlanRows([{ label: "2nd Installment", amount: Math.max(round2(total - before - (Number(amount) || 0)), 0), due: "", dueOn: "" }]);
+      setPlanRows([{ label: instalmentName(1), amount: Math.max(round2(total - before - (Number(amount) || 0)), 0), due: "", dueOn: "" }]);
     }
   }
   const [error, setError] = useState("");
@@ -150,7 +149,7 @@ export function BillActions({
       mode,
       paidOn,
       reference,
-      notes: instalments.length ? instalment : plan ? "Advance" : "",
+      notes: instalments.length ? instalment : plan ? instalmentName(0) : "",
       schedule: plan,
     });
     saving.current = false;
@@ -368,14 +367,16 @@ paying && saved ? (
                   data-pay-plan-first
                   className="flex items-center justify-between rounded-[12px] border border-line bg-sunken px-3 py-2.5 text-body"
                 >
-                  <span className="text-fg-2">Advance · {inr(firstRow.amount)}</span>
+                  <span className="text-fg-2">{instalmentName(0)} · {inr(firstRow.amount)}</span>
                   <span className="rounded-full bg-ok-soft px-2 py-0.5 text-ui font-semibold text-ok">Received</span>
                 </div>
                 {planRows.map((r, i) => (
                   <div key={i} data-pay-plan-row className="flex flex-col gap-3 rounded-[12px] border border-line p-3">
                     <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
-                      <Field label="Instalment" htmlFor={`pay-plan-${i}-label`}>
-                        <Input id={`pay-plan-${i}-label`} value={r.label} onChange={(e) => setPlanRow(i, { label: e.target.value })} />
+                      <Field label="Instalment">
+                        <p data-pay-plan-name className="flex h-10 items-center text-body font-medium text-fg">
+                          {instalmentName(i + 1)}
+                        </p>
                       </Field>
                       <Field label="Amount" htmlFor={`pay-plan-${i}-amount`}>
                         <Input
@@ -425,7 +426,7 @@ paying && saved ? (
                     // A new instalment starts with whatever is still not planned.
                     setPlanRows((rows) => [
                       ...rows,
-                      { label: `${ordinal(rows.length + 2)} Installment`, amount: Math.max(planGap, 0), due: "", dueOn: "" },
+                      { label: instalmentName(rows.length + 1), amount: Math.max(planGap, 0), due: "", dueOn: "" },
                     ]);
                   }}
                 >

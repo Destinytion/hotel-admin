@@ -16,6 +16,7 @@ import {
   discountedRateOf,
   paymentsReceived,
   planSummary,
+  printsSchedule,
   planWords,
   rateFirst,
   scheduleShown,
@@ -234,7 +235,7 @@ export function renderBillDocx(doc: BillDoc, pictures: CompanyPictures) {
   );
 
   // Quotation: when each part of the total is to be paid.
-  const schedule = quote ? scheduleShown(doc.schedule) : [];
+  const schedule = printsSchedule(doc.layout) ? scheduleShown(doc.schedule) : [];
   const plan = planSummary(doc);
   if (schedule.length) {
     blocks.push(para("Payment Schedule", { bold: true, size: 10, color: accent, after: 80 }));

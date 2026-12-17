@@ -8,6 +8,7 @@
 //   6. a booking's advance cannot pay a different bill
 //   7. Save pressed twice records one payment
 //   8. a total with paise is rounded to the nearest rupee
+//   9. a proforma is made with instalments, named by their place
 //
 // No browser: it signs in and sends the same saves the screens send, then reads
 // the pages and the database. Run against a throwaway database with the seeded
@@ -341,6 +342,51 @@ try {
     const pdf = await fetch(`${BASE}/api/bills/${up.id}`, { headers: { Cookie: cookie } });
     const docx = await fetch(`${BASE}/api/bills/${up.id}?as=docx`, { headers: { Cookie: cookie } });
     record("the rounded document downloads as PDF and Word", pdf.status === 200 && docx.status === 200, [pdf.status, docx.status]);
+  }
+
+  section("9. Instalments on a proforma, named by their place");
+  {
+    const due1 = addDays(today, 5);
+    const due2 = addDays(today, 12);
+    const make = (layout, name, schedule, finalise = true) =>
+      call("saveBill", [{ companyId: company.id, formatId: fmt[layout], billTo: person(name), billDate: today, taxPercent: 0, notes: "", details: { ...details, payBy: addDays(today, 3) }, schedule, lines: [room()] }, finalise]);
+    const saved = async (id) => (await q("select data->'schedule' as s, data->'details'->>'payBy' as pay_by from bills where id = $1", [id]))[0];
+
+    // Typed names are ignored; a row with nothing in it is not an instalment.
+    const p = await make("proforma", "Instalment College", [
+      { label: "Advance", amount: 10000, due: "", dueOn: due1 },
+      { label: "whatever", amount: 0, due: "", dueOn: "" },
+      { label: "", amount: 12000, due: "", dueOn: due2 },
+      { label: "Balance", amount: 8000, due: "At the time of check-in", dueOn: "" },
+    ]);
+    const ps = p.ok ? await saved(p.data.id) : null;
+    record("a proforma is issued with its instalments", p.ok && ps.s.length === 3 && ps.s.reduce((sum, r) => sum + r.amount, 0) === 30000, p);
+    record("they are named 1st, 2nd and 3rd Installment, whatever was sent", p.ok && ps.s.map((r) => r.label).join("|") === "1st Installment|2nd Installment|3rd Installment", ps?.s);
+    const shown = p.ok ? await page(`/bills/${p.data.id}`) : "";
+    record("the proforma prints the Payment Schedule", /Payment Schedule/.test(shown) && /1st Installment/.test(shown) && /3rd Installment/.test(shown), (shown.match(/Payment Schedule.{0,200}/) ?? [""])[0]);
+    record("its notes take the 2nd instalment's date from the schedule", /2nd Installment should be paid by /.test(shown) && shown.includes("or else the booking will be placed on hold"), (shown.match(/2nd Installment should.{0,80}/) ?? [""])[0]);
+    const pdf = await fetch(`${BASE}/api/bills/${p.data.id}`, { headers: { Cookie: cookie } });
+    const docx = await fetch(`${BASE}/api/bills/${p.data.id}?as=docx`, { headers: { Cookie: cookie } });
+    record("it downloads as PDF and Word", pdf.status === 200 && docx.status === 200, [pdf.status, docx.status]);
+
+    const over = await make("proforma", "Instalment College", [{ label: "", amount: 31000, due: "", dueOn: "" }]);
+    record("instalments above the total are refused", !over.ok && /more than the total/.test(over.error), over);
+    const none = await make("proforma", "Instalment College", []);
+    record("a proforma without instalments is still fine, and prints no schedule", none.ok && !/Payment Schedule/.test(await page(`/bills/${none.data.id}`)), none);
+
+    const qn = await make("quotation", "Instalment College", [{ label: "x", amount: 10000, due: "", dueOn: "" }]);
+    record("a quotation still has no instalments while it is made", qn.ok && (await saved(qn.data.id)).s.length === 0, qn);
+    await pay(qn.data.id, 10000);
+    await call("savePaymentPlan", [{ billId: qn.data.id, schedule: [{ label: "Advance", amount: 10000, due: "", dueOn: "" }, { label: "Balance", amount: 20000, due: "", dueOn: "" }] }]);
+    record("the plan added after its advance is named 1st and 2nd Installment too", (await saved(qn.data.id)).s.map((r) => r.label).join("|") === "1st Installment|2nd Installment", (await saved(qn.data.id)).s);
+
+    // A paid proforma: the instalments show what is in.
+    await pay(p.data.id, 10000);
+    const paidShown = await page(`/bills/${p.data.id}`);
+    record("after 10,000 the 1st instalment reads Received", /1st Installment.{0,60}Received/.test(paidShown), (paidShown.match(/1st Installment.{0,90}/) ?? [""])[0]);
+    const inv = await copy(p.data.id, "gst");
+    const gi = await issueDraft(inv.data.id);
+    record("the GST bill made from it has no instalments, and takes the 10,000", gi.ok && (await saved(inv.data.id)).s.length === 0 && (await paidOn(inv.data.id)) === 10000, gi);
   }
 } catch (error) {
   failed++;

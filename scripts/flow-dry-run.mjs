@@ -680,7 +680,7 @@ try {
   record("a plan short of the total says so, and cannot be saved", (await me.eval("document.querySelector('[data-pay-plan-total]').innerText")).includes(`${inr(pq.total - 27000)} not planned`) && (await me.eval("[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Save payment and plan'))?.disabled")) === true);
   await me.click("Add instalment");
   await me.ready("#pay-plan-1-amount");
-  record("a new instalment takes what is left, named 3rd Installment", Number(await me.eval("document.getElementById('pay-plan-1-amount').value")) === pq.total - 27000 && (await me.eval("document.getElementById('pay-plan-1-label').value")) === "3rd Installment");
+  record("a new instalment takes what is left, named 3rd Installment", Number(await me.eval("document.getElementById('pay-plan-1-amount').value")) === pq.total - 27000 && (await me.eval("document.querySelectorAll('[data-pay-plan-name]')[1].innerText.trim()")) === "3rd Installment" && !(await me.eval("Boolean(document.getElementById('pay-plan-1-label'))")));
   await me.setValue("#pay-plan-1-due", "At the time of check-in");
   record("now it matches the total", (await me.eval("document.querySelector('[data-pay-plan-total]').innerText")).includes("Matches"));
   await me.eval("document.getElementById('pay-with-plan').scrollIntoView({ block: 'start' })");
@@ -693,7 +693,7 @@ try {
   const planRow = await one("select data->'schedule' as schedule from bills where id = $1", [planId]);
   const planPaid = await one("select amount::float8 as amount, notes from payments where for_bill_id = $1", [planId]);
   record("one save: the payment and the plan", planPaid?.amount === 7000 && Array.isArray(planRow.schedule) && planRow.schedule.length === 3, JSON.stringify(planRow.schedule));
-  record("the plan's first row is this advance, dated the day it came in", planRow.schedule[0].label === "Advance" && planRow.schedule[0].amount === 7000 && planRow.schedule[0].dueOn === today && planRow.schedule[2].due === "At the time of check-in");
+  record("the plan's first row is this advance, dated the day it came in", planRow.schedule[0].label === "1st Installment" && planRow.schedule[1].label === "2nd Installment" && planRow.schedule[2].label === "3rd Installment" && planRow.schedule[0].amount === 7000 && planRow.schedule[0].dueOn === today && planRow.schedule[2].due === "At the time of check-in");
   const planConf = await docText(planId);
   record("Confirmation 1 already prints the plan, the advance received and the words", /Payment Schedule/i.test(planConf) && /Received/.test(planConf) && planConf.includes("At the time of check-in"));
   await me.goto(`/bills/${planId}`);

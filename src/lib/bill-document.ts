@@ -43,6 +43,16 @@ export const defaultSchedule = (): ScheduleRow[] => [
   { label: "3rd Installment", amount: 0, due: "At the time of check-in", dueOn: "" },
 ];
 
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
+/**
+ * What an instalment is called: by its place, "1st Installment", "2nd
+ * Installment", "3rd Installment". It is never typed, at the user's request,
+ * so every document and screen words it the same way. (Plans saved before
+ * this keep the names they were given.)
+ */
+export const instalmentName = (index: number) => `${ordinal(index + 1)} Installment`;
+
 /** When an instalment is due, in words: "by 3 Dec 2026", or what was typed. */
 export const whenDue = (r: Pick<ScheduleRow, "due" | "dueOn">) => (isoDate(r.dueOn) ? `by ${fmtDateLong(r.dueOn)}` : r.due);
 
@@ -148,7 +158,7 @@ export type FormatField =
   | "notes"
   /** Quotation: the event the enquiry is for. */
   | "eventName"
-  /** Quotation: instalments, each with an amount and when it is due. */
+  /** Proforma: instalments, each with an amount and when it is due, typed while it is made. */
   | "schedule"
   /** Quotation: the booking manager signing it, with a mobile number. */
   | "signatory";
@@ -164,8 +174,9 @@ const FORMAT_FIELDS: Record<Layout, FormatField[]> = {
   gst: ["bookingRef", "placeOfSupply", "clientGstin", "hotelName", "checkIn", "checkOut", "tax", "discount"],
   // GST is on the Non-GST bill too, at the user's request: a GST line prints only when a rate is given.
   "non-gst": ["bookingRef", "placeOfSupply", "hotelName", "checkIn", "checkOut", "members", "tax", "discount"],
-  proforma: ["bookingRef", "clientGstin", "hotelName", "hotelAddress", "checkIn", "checkOut", "members", "tax", "discount", "notes"],
-  // No payment plan on a quotation any more, at the user's request. Ones issued with a plan still print it.
+  // Instalments are typed on the proforma while it is made, at the user's request.
+  proforma: ["bookingRef", "clientGstin", "hotelName", "hotelAddress", "checkIn", "checkOut", "members", "tax", "discount", "notes", "schedule"],
+  // No payment plan on a quotation's form, at the user's request: one is agreed after the advance. Ones issued with a plan still print it.
   quotation: ["bookingRef", "eventName", "hotelName", "checkIn", "checkOut", "members", "tax", "discount", "notes", "signatory"],
 };
 
@@ -179,6 +190,9 @@ export const teamAboveClient = (layout: Layout, details: BookingDetails) => layo
 
 /** Whether a format has this field. */
 export const hasField = (layout: Layout, field: FormatField) => FORMAT_FIELDS[layout].includes(field);
+
+/** Layouts that print a payment schedule when they have one: a quotation (its plan) and a proforma (its instalments). */
+export const printsSchedule = (layout: Layout) => layout === "quotation" || layout === "proforma";
 
 /*
   The user runs two tracks: GST clients get a Proforma then a GST bill, both
@@ -549,9 +563,13 @@ export type FixedNotes = { heading: string; points: string[]; lines: string[]; c
 
 type NotedDoc = Pick<BillDoc, "layout" | "details" | "schedule" | "paid" | "cancelled" | "stayTimes">;
 
-/** When the 2nd instalment is due: from the payment schedule on a quotation, from its own date on a proforma. */
+/**
+ * When the 2nd instalment is due: from the payment schedule. A proforma made
+ * before it had instalments has none, and takes it from its own date.
+ */
 function secondDue(doc: NotedDoc) {
-  if (doc.layout !== "quotation") return isoDate(doc.details.payBy) ? `by ${fmtDateLong(doc.details.payBy)}` : "";
+  const payBy = isoDate(doc.details.payBy) ? `by ${fmtDateLong(doc.details.payBy)}` : "";
+  if (doc.layout !== "quotation" && !scheduleShown(doc.schedule).length) return payBy;
   const second = scheduleShown(doc.schedule)[1];
   const when = second ? whenDue(second).trim() : "";
   // "At the time of check-in" reads on in the sentence as "at the time of check-in".
